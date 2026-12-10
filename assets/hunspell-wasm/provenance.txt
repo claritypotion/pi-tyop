@@ -1,0 +1,23 @@
+Hunspell version: 1.7.6
+Commit: 15faca15532b34db3106d50f162e5edc2503d6d6
+Source archive: https://codeload.github.com/hunspell/hunspell/tar.gz/15faca15532b34db3106d50f162e5edc2503d6d6
+Source SHA-256: 58eb4c2933c2c4c20952c3022fcbf99c0f1d95eaaeda35ad32ac1706b34194d6
+Hunspell binary redistribution: MPL 1.1 (see COPYING.MPL); this distribution includes the corresponding upstream source as hunspell-1.7.6-source.tar.gz. Hunspell is separate from Tyop, which remains MIT-licensed.
+Emscripten: emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 4.0.10 (b7dc6e5747465580df5984e723b9d1f10d8e804b)
+Generated headers: hunversion.h (version 1.7.6), hunvisapi.h (static-only=1, visibility=1)
+Build command (from the extracted source root): em++ -std=c++14 -Oz -fvisibility=hidden -DBUILDING_LIBHUNSPELL -DHUNSPELL_STATIC --no-entry -sENVIRONMENT=node -sMODULARIZE=1 -sEXPORT_ES6=1 -sFORCE_FILESYSTEM=1 -sALLOW_MEMORY_GROWTH=1 -sEXPORTED_FUNCTIONS=\[\"_Hunspell_create\"\,\"_Hunspell_destroy\"\,\"_Hunspell_spell\"\,\"_Hunspell_suggest\"\,\"_Hunspell_free_list\"\,\"_malloc\"\,\"_free\"\] -sEXPORTED_RUNTIME_METHODS=\[\"FS\"\,\"UTF8ToString\"\,\"stringToUTF8\"\,\"lengthBytesUTF8\"\,\"getValue\"\] src/hunspell/affentry.cxx src/hunspell/affixmgr.cxx src/hunspell/csutil.cxx src/hunspell/filemgr.cxx src/hunspell/hashmgr.cxx src/hunspell/hunspell.cxx src/hunspell/hunspelltrace.cxx src/hunspell/hunzip.cxx src/hunspell/phonet.cxx src/hunspell/replist.cxx src/hunspell/suggestmgr.cxx -o ../artifacts/hunspell.mjs
+Artifact SHA-256:
+2d3733467a41b709e4d5ae3f56f626baf9a84501d3cfc9c62906c54f8a1e31b3  hunspell.mjs
+4539cafb557ac7f1460a1701c19974c481445a3164c45d3c7f8e229669689225  hunspell.wasm
+58eb4c2933c2c4c20952c3022fcbf99c0f1d95eaaeda35ad32ac1706b34194d6  hunspell-1.7.6-source.tar.gz
+640d90f6ee401241ff62834d0d1b33f83049e99b8bfdfa04ed1b0a1635dde3e7  COPYING
+7c6699c75f87b52bdc542db26d6b1b92892577cda46e20eceb79e2790a1c291b  COPYING.LESSER
+53692a2ed6c6a2c6ec9b32dd0b820dfae91e0a1fcdf625ca9ed0bdf8705fcc4f  COPYING.MPL
+3f7ddd07c296edbfe0a47c7bcc82038ad347a2c4f672345b24f95c624db68513  license.hunspell
+dcda061adeed22b26f276c01ec374f930789ae0d684e5aa8f8be309dd680ff20  license.myspell
+620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86  LICENSE.emscripten
+56f7df65203d4858dac19cafe3a84a8c49abaff56b67d32d2d463d5fef6e440b  AUTHORS.emscripten
+f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af  COPYRIGHT.musl
+539dd7aed86e8a4f12cbdd0e6c50c189c7d74847e4fecc64ce2c6ee3a01da38b  LICENSE.libcxx
+e2b35be49f7284a45b7baca8fc7b3ab7440e7902392b2528a457816b5bb2a15c  LICENSE.libcxxabi
+1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d  LICENSE.compiler-rt

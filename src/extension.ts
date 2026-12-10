@@ -1,0 +1,159 @@
+import { join } from "node:path";
+import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { BuiltinDictionaryId } from "./dictionary.ts";
+import { normalizePersonalWord, PersonalWordFile, type PersonalWordEdit } from "./personal-word-file.ts";
+import { PersonalWords } from "./personal-words.ts";
+import { createPiEditorHost } from "./pi-editor-host.ts";
+import { readSettingsFile, updateSettingsFile } from "./settings-file.ts";
+import { showSettingsPanel } from "./settings-panel.ts";
+import { DEFAULT_TYOP_SETTINGS, dictionaryLabel } from "./settings.ts";
+import { SpellSession } from "./spell-session.ts";
+import { loadSpellWorker } from "./spell-worker-client.ts";
+
+const USAGE = "Usage: /tyop [on|off] or /tyop add|remove WORD [--session]";
+const WORD_USAGE = "Usage: /tyop add|remove WORD [--session] (one English word)";
+
+type Command =
+  | { action: "on" | "off" | "settings" }
+  | { action: PersonalWordEdit; word: string; temporary: boolean }
+  | { action: "invalid"; usage: string };
+
+function parseCommand(args: string): Command {
+  const arg = args.trim();
+  if (!arg) return { action: "settings" };
+  if (arg === "on" || arg === "off") return { action: arg };
+  const [action, input, scope, ...extra] = arg.split(/\s+/);
+  if (action !== "add" && action !== "remove") return { action: "invalid", usage: USAGE };
+  const word = normalizePersonalWord(input ?? "");
+  if (!word || (scope !== undefined && scope !== "--session") || extra.length) {
+    return { action: "invalid", usage: WORD_USAGE };
+  }
+  return { action, word, temporary: scope === "--session" };
+}
+
+function wordEditMessage(action: PersonalWordEdit, word: string, label: string, changed: boolean): string {
+  if (action === "add") return changed ? `Added ${word} to your ${label}` : `${word} is already in your ${label}`;
+  return changed ? `Removed ${word} from your ${label}` : `${word} is not in your ${label}`;
+}
+
+type UI = ExtensionContext["ui"];
+type EditorHost = ReturnType<typeof createPiEditorHost>;
+
+async function readGlobalSettings(ui: UI, path: string) {
+  try {
+    return await readSettingsFile(path);
+  } catch (error) {
+    ui.notify(error instanceof Error ? error.message : String(error), "warning");
+    return undefined;
+  }
+}
+
+async function editWord(session: SpellSession, editor: EditorHost, ui: UI, command: Extract<Command, { word: string }>) {
+  const { action, word, temporary } = command;
+  const label = temporary ? "session word list" : "personal word list";
+  try {
+    const result = await session.editWord(action, word, temporary);
+    if (!result || session.closed) return;
+    if (result.redraw && session.active) editor.redraw();
+    ui.notify(wordEditMessage(action, word, label, result.changed), "info");
+  } catch (error) {
+    if (session.closed) return;
+    const reason = error instanceof Error ? error.message : "Unknown error";
+    ui.notify(`Could not edit your ${label}: ${reason}`, "error");
+  }
+}
+
+async function setActivation(
+  session: SpellSession, editor: EditorHost, ui: UI, action: "on" | "off" | "sync-selection",
+  ids: readonly BuiltinDictionaryId[], announce = false,
+) {
+  const result = await session.activate(action, () => editor.attach(ui), ids);
+  if (!result || session.closed) return;
+  switch (result.status) {
+    case "off":
+      editor.reset();
+      ui.notify("Spell underlines off", "info");
+      break;
+    case "on":
+      if (!session.active) break;
+      if (result.wordListUnreadable) ui.notify("Could not read your personal English word list; keeping the last known list.", "warning");
+      editor.redraw();
+      if (announce) ui.notify(`Spell underlines on (${dictionaryLabel(ids)})`, "info");
+      break;
+    case "dictionary-failed":
+      ui.notify("Could not load the bundled spell dictionary. Reinstall Tyop from a complete package and retry.", "error");
+      break;
+    case "draft-present":
+      editor.reset();
+      ui.notify("Enable spell underlines before composing a draft; first enable recreates the editor.", "warning");
+      break;
+    case "unsupported-editor":
+      editor.reset();
+      ui.notify("This Pi editor does not expose a compatible layout for spell underlines.", "warning");
+      break;
+  }
+}
+
+export default function tyopExtension(pi: ExtensionAPI) {
+  // Keep the original on-disk location so renaming doesn't lose saved words.
+  const wordPath = join(getAgentDir(), "pi-spell", "words", "en.txt");
+  const globalPath = join(getAgentDir(), "tyop.json");
+  let settings = DEFAULT_TYOP_SETTINGS;
+  let sessionUI: UI | undefined;
+  const session = new SpellSession(new PersonalWords(new PersonalWordFile(wordPath)), loadSpellWorker, () => {
+    try { editor.reset(); } finally {
+      sessionUI?.notify("Tyop's spell checker stopped. Spell underlines are off; retry with /tyop on or in Tyop settings.", "warning");
+    }
+  });
+  const editor = createPiEditorHost(session);
+
+  // Pi runs this after every session_start handler (including pi-vim's).
+  // The adapter still declines a factory swap if any handler supplied a draft.
+  pi.on("resources_discover", async (_event, { mode, ui }) => {
+    if (mode !== "tui") return;
+    sessionUI = ui;
+    const saved = await readGlobalSettings(ui, globalPath);
+    if (session.closed) return;
+    settings = saved ?? DEFAULT_TYOP_SETTINGS;
+    if (settings.enabled) await setActivation(session, editor, ui, "on", settings.dictionaries);
+  });
+  pi.on("session_shutdown", async () => {
+    try { editor.close(); } finally { await session.close(); }
+  });
+  function setSession(ui: UI, enabled: boolean): Promise<void> {
+    return setActivation(session, editor, ui, enabled ? "on" : "off", settings.dictionaries, enabled);
+  }
+
+  async function configure(ui: UI) {
+    const saved = await readGlobalSettings(ui, globalPath);
+    if (session.closed) return;
+    if (saved) settings = saved;
+    await showSettingsPanel(ui, () => session.active, saved, (enabled) => setSession(ui, enabled), async (change) => {
+      if (session.closed) return undefined;
+      const result = await updateSettingsFile(globalPath, change);
+      if (!session.closed) {
+        settings = result.settings;
+        if (result.status === "saved") ui.notify("Global defaults saved", "info");
+        await setActivation(session, editor, ui, "sync-selection", settings.dictionaries, true);
+      }
+      return result;
+    });
+  }
+
+  pi.registerCommand("tyop", {
+    description: "Open Tyop settings or add/remove personal words",
+    handler: async (args, { mode, hasUI, ui }) => {
+      if (session.closed) return;
+      if (mode !== "tui") {
+        if (hasUI) ui.notify("/tyop requires the interactive TUI", "warning");
+        return;
+      }
+      sessionUI = ui;
+      const command = parseCommand(args);
+      if (command.action === "invalid") ui.notify(command.usage, "warning");
+      else if ("word" in command) await editWord(session, editor, ui, command);
+      else if (command.action === "settings") await configure(ui);
+      else await setSession(ui, command.action === "on");
+    },
+  });
+}

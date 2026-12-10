@@ -1,0 +1,6 @@
+# Preserve the exact upstream dictionary and notice bytes, including trailing spaces.
+assets/dictionaries/* -text whitespace=-blank-at-eol
+# Preserve byte-for-byte WASM reproducibility and upstream notices.
+assets/hunspell-wasm/* -text whitespace=-blank-at-eol
+assets/hunspell-wasm/*.wasm binary
+assets/hunspell-wasm/*.tar.gz binary

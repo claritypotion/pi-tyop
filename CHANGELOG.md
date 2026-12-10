@@ -1,0 +1,15 @@
+# Changelog
+
+## 0.2.0
+
+- Renamed pi-spell to Tyop. The command is now `/tyop`; saved words still use `pi-spell/words/en.txt`.
+- Added native Pi settings for the current session, the default for future sessions, and the shared dictionary selection. `/tyop on` and `/tyop off` affect only the current session.
+- Replaced nspell with bundled Hunspell 1.7.6 WASM and added official ESDB 2026.02.25 US and British English dictionaries. Both are selected by default and work offline.
+- Added saved and session-only personal word lists for both dictionaries.
+- Moved draft checks to a background worker. Tyop checks newer drafts as you type and can keep underlines on unchanged text while a new check runs.
+- Packaged Tyop for offline installation from a local tarball.
+
+## 0.1.0
+
+- Added opt-in US English spell checking with inline underlines in the Pi prompt editor, toggled with `/pi-spell`.
+- Skipped the word at the insert cursor and supported inline underlines with pi-vim.

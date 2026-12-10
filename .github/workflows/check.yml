@@ -1,0 +1,64 @@
+name: Check
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        node: ['22.19.0', 22, 24, 26]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts --config.strictDepBuilds=false
+      - run: pnpm run check
+      - run: pnpm run smoke
+      - run: pnpm run smoke:vim
+      - if: matrix.node == '22.19.0' || matrix.node == 26
+        run: pnpm run smoke:package
+
+  dictionary-provenance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify vendored dictionaries against the pinned official ESDB release
+        run: python3 scripts/update-english-dictionaries.py --check
+
+  wasm-reproducibility:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts --config.strictDepBuilds=false
+      - name: Build pinned Hunspell WASM and native parity probe
+        shell: bash
+        run: |
+          sdk="$RUNNER_TEMP/emsdk"
+          git clone --depth 1 --branch 4.0.10 https://github.com/emscripten-core/emsdk.git "$sdk"
+          test "$(git -C "$sdk" rev-parse HEAD)" = 62a853cd3b3134398ce85cde8bb5cbb2ef0194cb
+          "$sdk/emsdk" install 4.0.10
+          "$sdk/emsdk" activate --embedded 4.0.10
+          source "$sdk/emsdk_env.sh"
+          PI_SPELL_BUILD_NATIVE_PROBE=1 pnpm run build:wasm
+      - run: pnpm run verify:wasm build/hunspell-wasm
+      - run: PI_SPELL_COMPARE_NATIVE=1 PI_SPELL_NATIVE_PROBE=build/hunspell-wasm/hunspell-native-probe pnpm run test:wasm
+      - if: runner.os == 'macOS'
+        run: pnpm run smoke:package
