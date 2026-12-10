@@ -2,13 +2,12 @@
 
 Offline US and British English spell checking for the [Pi prompt editor](https://pi.dev/). Misspellings get a red wavy underline. Hunspell WASM and the dictionaries are bundled.
 
-## Try it
+## Install
 
-From this checkout, with Node 22.19+ and pnpm 12.26.0:
+In your terminal (Node 22.19+):
 
 ```sh
-pnpm install --frozen-lockfile --ignore-scripts --config.strictDepBuilds=false
-pnpm exec pi -e "$PWD"
+pi install npm:pi-tyop
 ```
 
 Run `/tyop on` before typing a draft. Type `Please chekc` and press Space to see the underline. Tested with Pi 1.8.0 and pi-vim 0.16.0.

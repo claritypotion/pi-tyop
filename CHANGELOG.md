@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Made Tyop installable from npm as `pi-tyop`. The `/tyop` command and saved word location are unchanged.
+
 ## 0.2.0
 
 - Renamed pi-spell to Tyop. The command is now `/tyop`; saved words still use `pi-spell/words/en.txt`.

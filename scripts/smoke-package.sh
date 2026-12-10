@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # Exercise the npm tarball in Pi without publishing or modifying the user's agent.
+# Optionally pass a candidate tarball instead of packing the checkout.
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 work=$(mktemp -d "${TMPDIR:-/tmp}/tyop-package.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
-archive="$work/tyop.tgz"
+name=$(node -p 'require(process.argv[1]).name' "$root/package.json")
+archive="$work/$name.tgz"
 bash "$root/scripts/verify-hunspell-wasm.sh"
-(cd "$root" && pnpm pack --ignore-scripts --out "$archive")
+if [[ $# -gt 0 ]]; then
+  archive=$(cd -- "$(dirname -- "$1")" && printf '%s/%s\n' "$PWD" "$(basename -- "$1")")
+else
+  (cd "$root" && pnpm pack --ignore-scripts --out "$archive")
+fi
 printf 'Packed size: %s bytes\n' "$(wc -c < "$archive" | tr -d ' ')"
 
 tar -tzf "$archive" > "$work/contents"
@@ -44,6 +50,14 @@ printf '%s\n' '{"name":"tyop-smoke-install","private":true}' > package.json
 npm install --offline --cache "$work/empty-cache" --ignore-scripts --omit=dev --legacy-peer-deps --no-audit --no-fund "$archive"
 test ! -e node_modules/@earendil-works/pi-coding-agent
 test ! -e node_modules/nspell
-node --input-type=module -e 'import assert from "node:assert/strict"; import fs from "node:fs"; assert.deepEqual(JSON.parse(fs.readFileSync("node_modules/tyop/package.json", "utf8")).dependencies ?? {}, {});'
-TYOP_SMOKE_EXTENSION="$work/install/node_modules/tyop" PI_SPELL_VIM_EXTENSION= \
+node -e '
+  const assert = require("node:assert/strict");
+  const candidate = require(process.argv[1]);
+  const installed = require(process.argv[2]);
+  assert.equal(installed.name, candidate.name);
+  assert.equal(installed.version, candidate.version);
+  assert.equal(installed.private, candidate.private);
+  assert.deepEqual(installed.dependencies ?? {}, {});
+' "$root/package.json" "./node_modules/$name/package.json"
+TYOP_SMOKE_EXTENSION="$work/install/node_modules/$name" PI_SPELL_VIM_EXTENSION= \
   python3 "$root/scripts/smoke.py"
