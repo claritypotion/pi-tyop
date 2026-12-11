@@ -1,10 +1,26 @@
 import { DynamicBorder, getSettingsListTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Container, SettingsList, Text, type SettingItem } from "@earendil-works/pi-tui";
+import { Container, SettingsList, Text, visibleWidth, type SettingItem } from "@earendil-works/pi-tui";
 import { BUILTIN_DICTIONARY_IDS, dictionaryName } from "./dictionary.ts";
 import { dictionaryLabel, type TyopSettings, type TyopSettingsChange, type TyopSettingsUpdate } from "./settings.ts";
 
 /** A system dictionary to offer; `note` says where it is, or that it is missing. */
 export type DictionaryChoice = { id: string; note: string };
+
+const TITLE = "Tyop settings";
+// SettingsList aligns the value column only for labels up to this width.
+const MAX_LABEL_WIDTH = 36;
+
+function fit(text: string, width: number): string {
+  return visibleWidth(text) <= width ? text : `${Array.from(text).slice(0, width - 1).join("")}…`;
+}
+
+/** "German (Germany) (de_DE_frami)", shortening the name before the file name. */
+function packLabel(id: string): string {
+  const name = dictionaryName(id);
+  const suffix = ` (${id})`;
+  const room = MAX_LABEL_WIDTH - suffix.length;
+  return name === id || room < 8 ? fit(id, MAX_LABEL_WIDTH) : fit(name, room) + suffix;
+}
 
 function onOff(enabled: boolean): string {
   return enabled ? "on" : "off";
@@ -35,6 +51,7 @@ export function showSettingsPanel(
     function reportError(error: unknown) {
       if (!disposed) ui.notify(error instanceof Error ? error.message : String(error), "error");
     }
+    const title = new Text(TITLE, 2, 0);
     const nativeTheme = getSettingsListTheme();
     const listTheme = { ...nativeTheme, hint: (text: string) => nativeTheme.hint(text.replace("to cancel", "to close")) };
     const submenuTheme = { ...nativeTheme, hint: (text: string) => nativeTheme.hint(text.replace("to cancel", "to go back")) };
@@ -45,10 +62,7 @@ export function showSettingsPanel(
     const globalItem = toggle("global-enabled", "Global spell checking", global?.enabled, "Default for new sessions.");
     const packNotes = new Map<string, string | undefined>(BUILTIN_DICTIONARY_IDS.map((id) => [id, undefined]));
     for (const { id, note } of systemDictionaries) if (!packNotes.has(id)) packNotes.set(id, note);
-    const packItems = new Map([...packNotes.keys()].map((id) => {
-      const name = dictionaryName(id);
-      return [id, toggle(id, name === id ? id : `${name} (${id})`, global?.dictionaries.includes(id))];
-    }));
+    const packItems = new Map([...packNotes.keys()].map((id) => [id, toggle(id, packLabel(id), global?.dictionaries.includes(id))]));
     function resetPackNotes() {
       for (const [id, item] of packItems) {
         const note = packNotes.get(id);
@@ -67,7 +81,11 @@ export function showSettingsPanel(
         resetPackNotes();
         const items = [...packItems.values()];
         const search = { enableSearch: items.length > 10 };
-        return new SettingsList(items, Math.min(items.length, 10), submenuTheme, changeDictionary, () => back(), search);
+        title.setText(`${TITLE} › ${dictionariesItem.label}`);
+        return new SettingsList(items, Math.min(items.length, 10), submenuTheme, changeDictionary, () => {
+          title.setText(TITLE);
+          back();
+        }, search);
       };
     }
     const items = [sessionItem, globalItem, dictionariesItem];
@@ -162,9 +180,9 @@ export function showSettingsPanel(
       }
     }();
     panel.addChild(new DynamicBorder((line) => theme.fg("border", line)));
-    panel.addChild(new Text("Tyop settings", 2, 0));
+    panel.addChild(title);
     panel.addChild(list);
     panel.addChild(new DynamicBorder((line) => theme.fg("border", line)));
     return panel;
-  }, { overlay, blocked: { kind: "question", message: "Tyop settings" } });
+  }, { overlay, blocked: { kind: "question", message: TITLE } });
 }

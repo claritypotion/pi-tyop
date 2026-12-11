@@ -23,13 +23,14 @@ export const DEFAULT_DICTIONARY_IDS = ["en-US", "en-GB"] as const satisfies read
 
 const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
 
-/** "German (Germany)" for a system dictionary called `de_DE`; its own name if that is not a known locale. */
+/** "German (Germany)" for a system dictionary called `de_DE` or `de_DE_frami`; its own name if that is not a known locale. */
 export function dictionaryName(id: string): string {
   if (isBuiltinDictionaryId(id)) return builtinPacks[id].name;
   try {
     const locale = new Intl.Locale(id.replaceAll("_", "-"));
     const known = languageNames.of(locale.language) !== locale.language;
-    return (known ? languageNames.of(locale.toString()) : undefined) ?? id;
+    const tag = [locale.language, locale.script, locale.region].filter(Boolean).join("-");
+    return (known ? languageNames.of(tag) : undefined) ?? id;
   } catch {
     return id;
   }

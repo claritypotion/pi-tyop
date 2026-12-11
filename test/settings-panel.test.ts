@@ -309,21 +309,28 @@ test("the dictionary list offers system dictionaries after the bundled packs", a
     changes.push(change);
     if (change.kind === "dictionary") settings = { ...settings, dictionaries: [...settings.dictionaries, change.id] };
     return { settings, status: "saved" };
-  }, [{ id: "de_DE", note: "/usr/share/hunspell" }, { id: "xx_GONE", note: "Not installed. Turn off to remove it." }]);
+  }, [{ id: "de_DE", note: "/usr/share/hunspell" }, { id: "nb_NO_extra1", note: "~/dicts" }, { id: "xx_GONE", note: "Not installed. Turn off to remove it." }]);
   await Promise.resolve();
   const shown = panel;
   assert.ok(typeof shown?.handleInput === "function");
-  const rows = () => shown.render(80).map(stripVTControlCharacters).map((line) => line.trim());
+  const lines = () => shown.render(80).map(stripVTControlCharacters).map((line) => line.trimEnd());
+  const rows = () => lines().map((line) => line.trim());
+  assert.ok(rows().includes("Tyop settings"));
   for (const key of ["\u001B[B", "\u001B[B", "\r", "\u001B[B", "\u001B[B"]) shown.handleInput(key);
+  assert.ok(rows().includes("Tyop settings › Dictionaries"));
   assert.deepEqual(rows().filter((line) => /\b(on|off)$/.test(line)).map((line) => line.replace(/^\S\s+/, "").replaceAll(/\s{2,}/g, " | ")), [
-    "US English (en-US) | on", "British English (en-GB) | off", "German (Germany) (de_DE) | off", "xx_GONE | on",
+    "US English (en-US) | on", "British English (en-GB) | off", "German (Germany) (de_DE) | off",
+    "Norwegian Bokmål (No… (nb_NO_extra1) | off", "xx_GONE | on",
   ]);
+  const valueColumns = lines().filter((line) => /\b(on|off)$/.test(line)).map((line) => line.search(/\b(on|off)$/));
+  assert.deepEqual(new Set(valueColumns).size, 1, "values share one column");
   assert.ok(rows().some((line) => line.includes("/usr/share/hunspell")));
   shown.handleInput(" ");
   await setImmediate();
   assert.deepEqual(changes, [{ kind: "dictionary", id: "de_DE", enabled: true }]);
   assert.ok(rows().some((line) => /German \(Germany\) \(de_DE\)\s+on$/.test(line)));
   shown.handleInput("\u001B");
+  assert.ok(rows().includes("Tyop settings"));
   shown.handleInput("\u001B");
   await open;
 });

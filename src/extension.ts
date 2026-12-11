@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isBuiltinDictionaryId, type SkippedDictionary } from "./dictionary.ts";
@@ -50,6 +51,10 @@ async function readGlobalSettings(ui: UI, path: string) {
   }
 }
 
+function folder(aff: string): string {
+  return dirname(aff).replace(homedir(), "~");
+}
+
 /** Installed system dictionaries, plus selected ones that have gone missing. A dictionary that failed to load says why. */
 async function systemDictionaryChoices(selected: readonly string[], skipped: readonly SkippedDictionary[]): Promise<DictionaryChoice[]> {
   const installed = await listSystemDictionaries();
@@ -58,8 +63,8 @@ async function systemDictionaryChoices(selected: readonly string[], skipped: rea
   const found = await Promise.all(others.map((id) => findSystemDictionary(id)));
   const failures = new Map(skipped.map(({ id, reason }) => [id, `Could not load: ${reason}`]));
   return [
-    ...installed.map(({ id, aff }) => ({ id, note: failures.get(id) ?? dirname(aff) })),
-    ...others.map((id, index) => ({ id, note: found[index] ? failures.get(id) ?? dirname(found[index].aff) : "Not installed. Turn off to remove it." })),
+    ...installed.map(({ id, aff }) => ({ id, note: failures.get(id) ?? folder(aff) })),
+    ...others.map((id, index) => ({ id, note: found[index] ? failures.get(id) ?? folder(found[index].aff) : "Not installed. Turn off to remove it." })),
   ];
 }
 

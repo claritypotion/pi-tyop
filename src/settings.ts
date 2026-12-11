@@ -56,7 +56,11 @@ function orderDictionaries(ids: Iterable<string>): string[] {
   return [...builtin, ...[...selected].toSorted()];
 }
 
+/** Short enough for a settings row: up to two names, else a count. */
 export function dictionaryLabel(ids: readonly string[]): string {
-  if (ids.length === 2 && ids.every(isBuiltinDictionaryId)) return "US and British English";
-  return ids.length > 3 ? `${ids.length} dictionaries` : ids.map(dictionaryName).join(", ");
+  const english = BUILTIN_DICTIONARY_IDS.every((id) => ids.includes(id));
+  const names = english
+    ? ["US and British English", ...ids.filter((id) => !isBuiltinDictionaryId(id)).map(dictionaryName)]
+    : ids.map(dictionaryName);
+  return names.length > 2 ? `${ids.length} dictionaries` : names.join(", ");
 }

@@ -24,7 +24,9 @@ test("copies a valid ordered dictionary selection and ignores unrelated keys", (
 test("accepts system dictionary names, labels them by language and saves them after the bundled packs", () => {
   const dictionaries = ["en-US", "de_DE", "sr_RS@latin"];
   assert.deepEqual(parseTyopSettings({ dictionaries }), { enabled: false, dictionaries });
-  assert.equal(dictionaryLabel(dictionaries), "US English, German (Germany), sr_RS@latin");
+  assert.equal(dictionaryLabel(dictionaries), "3 dictionaries");
+  assert.equal(dictionaryLabel(["en-GB", "sr_RS@latin"]), "British English, sr_RS@latin");
+  assert.equal(dictionaryLabel(["en-US", "en-GB", "de_DE_frami"]), "US and British English, German (Germany)");
   assert.equal(dictionaryLabel(["en-US", "en-GB", "de_DE", "pl_PL"]), "4 dictionaries");
   const saved = applySettingsChange({ enabled: false, dictionaries: ["en-GB", "pl_PL"] }, { kind: "dictionary", id: "de_DE", enabled: true });
   assert.deepEqual(saved.settings.dictionaries, ["en-GB", "de_DE", "pl_PL"]);
