@@ -155,7 +155,9 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
         // The border may be showing a working status or scroll count, or be too narrow. A suggestion
         // must not be written unseen, so the list goes into a notice.
         const list = fixes.list(getLines.call(editor), getCursor.call(editor));
-        if (list && (lastBorder === undefined || paintList(lastBorder, list) === lastBorder)) {
+        // The cursor left the word during the lookup, so nothing shows the list: the next press asks again.
+        if (!list) fixes.forget();
+        else if (lastBorder === undefined || paintList(lastBorder, list) === lastBorder) {
           ui.notify(`Suggestions: ${list.words.join(", ")}`, "info");
         }
         return;
