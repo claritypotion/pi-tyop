@@ -8,7 +8,7 @@ startup or packaging, also run `pnpm run smoke`, `pnpm run smoke:vim` and
 
 - What counts as a word, and apostrophe folding: `src/word.ts`.
 - What gets scanned, Markdown and paste-marker rules, range reuse: `src/scan.ts`.
-- Reading and writing Tyop's files: `src/text-file.ts`.
+- Reading and writing the settings and word-list files: `src/text-file.ts`.
 - Dictionary packs and their names: `src/dictionary.ts`. List packs with
   `BUILTIN_DICTIONARY_IDS`; use `DEFAULT_DICTIONARY_IDS` only for the default.
 - Pi's API: `src/extension.ts`, `src/pi-editor-host.ts`, `src/settings-panel.ts`.
