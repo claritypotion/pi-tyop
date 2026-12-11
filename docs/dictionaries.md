@@ -26,7 +26,7 @@ curl -fLO "$base/de_DE_frami.aff" -O "$base/de_DE_frami.dic"
 
 Then turn it on under Dictionaries in `/tyop`. Nothing new is selected by default: a word passes if any selected dictionary accepts it, so every extra language hides some typos. Tyop only reads these files. Each dictionary keeps its own licence, and Tyop does not ship or download any.
 
-- Files in older encodings (`SET ISO8859-1` and similar) are converted to UTF-8 in memory.
+- Files in older one-byte encodings (`SET ISO8859-1` and similar, KOI8-R, CP1251, TIS-620) work as they are. KOI8-U and ISO8859-10 do not: use a UTF-8 dictionary.
 - A word with non-ASCII letters is checked only if a selected dictionary uses all of its letters. With English alone, `café` and `Привет` are skipped as before.
 - A selected dictionary that is no longer installed, or that cannot be loaded, is skipped with one warning per session. The others are still checked, and `/tyop` shows the reason next to it.
 - A large dictionary costs memory and load time: about 30 MB and 0.1 s for German, more for Greek or Turkish.

@@ -3,8 +3,10 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { toUtf8Dictionary } from "../src/dictionary-encoding.ts";
+import { fileURLToPath } from "node:url";
+import { readDictionary } from "../src/dictionary-encoding.ts";
 import { loadDictionaries } from "../src/dictionary.ts";
+import { loadHunspellWasm } from "../src/hunspell-wasm.ts";
 import { scanMisspellings } from "../src/scan.ts";
 import { loadSpellWorker } from "../src/spell-worker-client.ts";
 import { findSystemDictionary, listSystemDictionaries, systemDictionaryDirectories } from "../src/system-dictionaries.ts";
@@ -62,28 +64,22 @@ test("lists complete pairs once, by name; earlier folders win and linked regiona
   assert.deepEqual(await Promise.all(absent.map((id) => findSystemDictionary(id, dirs))), absent.map(() => undefined));
 });
 
-test("converts a legacy-encoded pack to UTF-8, keeping its flags, and records its letters", async (t) => {
-  const { files, letters } = toUtf8Dictionary(polish);
-  assert.equal(new TextDecoder().decode(files.aff), "# żółw\nSET UTF-8\nFLAG UTF-8\r\nSFX ą Y 1\nSFX ą 0 y .\nSFX ć Y 1\nSFX ć 0 em .\n");
-  assert.equal(new TextDecoder().decode(files.dic), "2\nżółw/ą\nkot/ć\n");
+test("reads a legacy-encoded pack as it is, with the encoding for its words, and records its letters", async (t) => {
+  const { files, encoding, letters } = readDictionary(polish);
+  assert.equal(files, polish);
+  assert.deepEqual(encoding?.encode("żółw's"), Uint8Array.of(0xbf, 0xf3, 0xb3, 0x77, 0x27, 0x73));
+  assert.deepEqual([encoding?.encode("Привет"), encoding?.encode("😀"), encoding?.decode(latin2("\xbf\xf3\xb3w"))], [undefined, undefined, "żółw"]);
   assert.deepEqual(["ż", "Ż", "ó", "ł", "w", "ą", "Ą", "é"].map((letter) => letters[letter.charCodeAt(0)]), [1, 1, 1, 1, 0, 1, 1, 0]);
 
   // No SET line means Latin-1; stray bytes in a UTF-8 pack become U+FFFD.
-  assert.match(new TextDecoder().decode(toUtf8Dictionary({ aff: latin2("TRY \xe9\n"), dic: latin2("0\n") }).files.aff), /^SET UTF-8\nFLAG UTF-8\nTRY é\n$/);
-  const stray = toUtf8Dictionary({ aff: latin2("# \xe9\nSET UTF-8\n"), dic: latin2("0\n") }).files.aff;
-  assert.equal(new TextDecoder("utf-8", { fatal: true }).decode(stray), "# �\nSET UTF-8\n");
-  assert.throws(() => toUtf8Dictionary({ aff: latin2("SET ISCII-DEVANAGARI\n"), dic: latin2("0\n") }), /Unsupported dictionary encoding: ISCII-DEVANAGARI/);
-
-  // A pack's own flag format reads bytes, so non-ASCII flags would not survive the conversion.
-  const long = (aff: string, dic: string) => ({ aff: latin2(`SET ISO8859-2\nFLAG long\n${aff}`), dic: latin2(dic) });
-  for (const pack of [
-    long("SFX \xb1a Y 1\nSFX \xb1a 0 y .\n", "1\nkot\n"),
-    long("SFX Aa Y 1\nSFX Aa 0 y/\xb1b .\n", "1\nkot\n"),
-    long("AF 1\nAF \xb1a\n", "1\nkot/1\n"),
-    long("", "1\nnowy kot/\xb1a\n"),
-  ]) assert.throws(() => toUtf8Dictionary(pack), /Unsupported dictionary flags: non-ASCII flags in ISO8859-2/);
-  const ascii = long("SFX Aa Y 1\nSFX Aa \xb3 \xb3y/Bb .\n", "1\n\xbf\xf3\xb3/Aa\n");
-  assert.match(new TextDecoder().decode(toUtf8Dictionary(ascii).files.aff), /^SET UTF-8\nFLAG long\nSFX Aa Y 1\nSFX Aa ł ły\/Bb \.\n$/);
+  assert.deepEqual(readDictionary({ aff: latin2("TRY \xe9\n"), dic: latin2("0\n") }).encoding?.encode("é"), Uint8Array.of(0xe9));
+  const stray = readDictionary({ aff: latin2("# \xe9\nSET UTF-8\n"), dic: latin2("0\n") });
+  assert.equal(new TextDecoder("utf-8", { fatal: true }).decode(stray.files.aff), "# �\nSET UTF-8\n");
+  assert.equal(stray.encoding, undefined);
+  // Names Hunspell would read as Latin-1, or whose case tables it has wrong.
+  for (const name of ["ISCII-DEVANAGARI", "ISO8859-16", "utf8", "KOI8-U"]) {
+    assert.throws(() => readDictionary({ aff: latin2(`SET ${name}\n`), dic: latin2("0\n") }), new RegExp(`Unsupported dictionary encoding: ${name}`));
+  }
 
   useDicPath(t, await install(t, { "pl_TEST.aff": polish.aff, "pl_TEST.dic": polish.dic }));
   const { dictionaries: set } = await loadDictionaries(["en-US", "pl_TEST"]);
@@ -91,6 +87,21 @@ test("converts a legacy-encoded pack to UTF-8, keeping its flags, and records it
   const draft = "The żółwy and ŻÓŁW chekc kotem koty żółwie Żółwie ŻÓŁWIE café Привет";
   const flagged = scanMisspellings(draft, (word) => set.correct(word), set.letters).map(({ start, end }) => draft.slice(start, end));
   assert.deepEqual(flagged, ["chekc", "koty", "żółwie", "Żółwie", "ŻÓŁWIE"]);
+});
+
+test("a legacy-encoded pack keeps its own flag format, and its suggestions are decoded", async (t) => {
+  // Two-byte flags that share a first byte (ą), on an indented alias line and on an affix.
+  const aff = latin2("SET ISO8859-2\nFLAG long\nAF 2\n\tAF \xb1a\nAF \xb1b\nSFX \xb1a Y 1\nSFX \xb1a 0 y .\nSFX \xb1b Y 1\nSFX \xb1b 0 em .\n");
+  useDicPath(t, await install(t, { "pl_LONG.aff": aff, "pl_LONG.dic": latin2("2\nkot/1\n\xbf\xf3\xb3w/2\n") }));
+  const { dictionaries: set } = await loadDictionaries(["pl_LONG"]);
+  t.after(() => set.dispose());
+  assert.deepEqual(["koty", "kotem", "żółwem", "Żółwem", "żółwy"].map((word) => set.correct(word)), [true, false, true, true, false]);
+
+  const { files, encoding } = readDictionary({ aff, dic: latin2("1\n\xbf\xf3\xb3w\n") });
+  const checker = await loadHunspellWasm(fileURLToPath(new URL("../assets/hunspell-wasm/", import.meta.url)), files, encoding);
+  t.after(() => checker.dispose());
+  assert.ok(checker.suggest("żółv").includes("żółw"));
+  assert.deepEqual(checker.suggest("Привет"), []);
 });
 
 test("the worker checks the dictionaries it can load and says why it skipped the others", async (t) => {

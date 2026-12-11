@@ -1,6 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { toUtf8Dictionary } from "./dictionary-encoding.ts";
+import { readDictionary } from "./dictionary-encoding.ts";
 import { DictionarySet } from "./dictionary-set.ts";
 import { loadHunspellWasm, type DictionaryFiles, type HunspellChecker } from "./hunspell-wasm.ts";
 import { findSystemDictionary, isSystemDictionaryId } from "./system-dictionaries.ts";
@@ -64,8 +64,8 @@ export async function loadDictionary(id: string): Promise<LoadedDictionary> {
   const found = await findSystemDictionary(id);
   if (!found) throw new Error("Not installed");
   const [aff, dic] = await Promise.all([readSystemFile(found.aff), readSystemFile(found.dic)]);
-  const { files, letters } = toUtf8Dictionary({ aff, dic });
-  return Object.assign(await loadHunspellWasm(wasmDirectory, files), { letters });
+  const { files, encoding, letters } = readDictionary({ aff, dic });
+  return Object.assign(await loadHunspellWasm(wasmDirectory, files, encoding), { letters });
 }
 
 export type SkippedDictionary = { id: string; reason: string };
