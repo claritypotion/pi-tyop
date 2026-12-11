@@ -300,6 +300,19 @@ test("a fix is written in a real Pi editor: in place, cycling on repeat, and und
   editor.handleInput("\x1b[A");
   assert.equal(editor.getText(), "Recall check");
 
+  // A border that cannot show the list (too narrow here; a working status in Pi) must not lead to a
+  // word written unseen: the suggestions come as a notice first.
+  assert.deepEqual(notices, ["No spelling suggestions for xqzvk"], "a list the border shows needs no notice");
+  editor.setText("Tiny chekc");
+  editor.render(9);
+  await fix();
+  assert.deepEqual(notices.slice(1), ["Suggestions: check, cheek"]);
+  assert.equal(editor.getText(), "Tiny chekc");
+  await fix();
+  assert.equal(editor.getText(), "Tiny check");
+  assert.equal(notices.length, 2);
+  editor.render(40);
+
   // A modal editor outside Insert mode, as pi-vim in Normal mode, keeps its cursor on a character.
   Object.assign(editor, { getMode: () => "normal" });
   editor.setText("Kindly chekc");

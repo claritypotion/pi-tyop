@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Fix a misspelling without retyping it: with the cursor on the word, `Ctrl+.` lists its suggestions in the editor's top border. Press again to write the first one, and again for the next; after the last, the original word comes back. Change the key in `/tyop`, or set `suggestionKey` in `tyop.json`; a new key applies after `/reload`.
+- Fix a misspelling without retyping it: with the cursor on the word, `Ctrl+.` lists its suggestions in the editor's top border. Press again to write the first one, and again for the next; after the last, the original word comes back. When the border is busy, the suggestions appear as a notice. Change the key in `/tyop`, or set `suggestionKey` in `tyop.json`; a new key applies after `/reload`.
 - In stock Pi, a misspelled word keeps its underline when you move the cursor into it. The underline is still held back while the cursor is at the end of the word. With pi-vim, Insert mode is unchanged.
 - Check other languages: `/tyop` lists the Hunspell dictionaries installed on your machine, in the folders the `hunspell` command searches. See [Other languages](docs/dictionaries.md#other-languages).
 - Accept words with non-ASCII letters in `/tyop add`.
