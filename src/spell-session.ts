@@ -7,7 +7,7 @@ import type { AsyncDictionary } from "./spell-worker-client.ts";
 type WordLists = Pick<PersonalWords, "snapshot" | "revision" | "reloadSaved" | "editSession" | "editSaved" | "waitForSavedEdits">;
 type Activation = "toggle" | "on" | "off" | "sync-selection";
 type DictionaryLoader = (ids: readonly BuiltinDictionaryId[], signal: AbortSignal) => Promise<AsyncDictionary>;
-type AttachResult = "ready" | "draft-present" | "unsupported-editor";
+type AttachResult = "ready" | "draft-present" | "unsupported-editor" | "editor-replaced";
 type ActivationResult =
   | { status: "on"; wordListUnreadable: boolean }
   | { status: "off" | "dictionary-failed" | Exclude<AttachResult, "ready"> };
@@ -47,6 +47,10 @@ export class SpellSession {
 
   get active(): boolean {
     return this.#dictionaries !== undefined && !this.#dictionaries.failed;
+  }
+
+  get activationState(): "on" | "loading" | "off" {
+    return this.active ? "on" : this.#request ? "loading" : "off";
   }
 
   get activeDictionaryIds(): readonly string[] | undefined {
@@ -99,7 +103,8 @@ export class SpellSession {
   }
 
   async activate(
-    action: Activation, attach: () => AttachResult, ids: readonly BuiltinDictionaryId[] = DEFAULT_DICTIONARY_IDS,
+    action: Activation, checkEditor: () => AttachResult, ids: readonly BuiltinDictionaryId[] = DEFAULT_DICTIONARY_IDS,
+    prepareEditor?: () => AttachResult,
   ): Promise<ActivationResult | undefined> {
     if (this.closed) return undefined;
     if (action === "off" || (action === "toggle" && (this.active || this.#request))) {
@@ -120,7 +125,17 @@ export class SpellSession {
       requiresActive: this.active && (action === "sync-selection" || !replacement),
     };
     this.#request = request;
+    const editorFailure = (status: Exclude<AttachResult, "ready">): ActivationResult => {
+      if (!replacement) this.#deactivate();
+      return { status };
+    };
     try {
+      // Prepare while it is still safe to install the editor wrapper, before
+      // waiting for the worker. Recheck ownership after any host callback.
+      const prepared = prepareEditor?.();
+      if (this.#request !== request) return undefined;
+      if (prepared && prepared !== "ready") return editorFailure(prepared);
+
       let dictionaries = previous;
       if (replacement || !dictionaries || dictionaries.failed) {
         try {
@@ -144,14 +159,9 @@ export class SpellSession {
       if (this.#request !== request) return undefined;
 
       if (dictionaries.failed) return { status: "dictionary-failed" };
-      const attachment = attach();
-      // Attachment calls the host synchronously; it can turn off or supersede
-      // this request before returning. Never publish that request's candidate.
+      const attachment = checkEditor();
       if (this.#request !== request) return undefined;
-      if (attachment !== "ready") {
-        if (!replacement) this.#deactivate();
-        return { status: attachment };
-      }
+      if (attachment !== "ready") return editorFailure(attachment);
       request.candidate = undefined; // Transfer ownership to the session.
       this.#dictionaries = dictionaries;
       if (dictionaries !== previous) {
