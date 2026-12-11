@@ -5,7 +5,7 @@ import { test } from "node:test";
 // A rule copied into a second file goes stale when the first one changes.
 const homes: [rule: string, pattern: RegExp, files: string[]][] = [
   ["Pi's paste marker", /\[paste /i, ["scan.ts"]],
-  ["Curly apostrophes", /’|\\u2019/i, ["scan.ts", "word.ts"]],
+  ["Curly apostrophes", /’|\\u\{?2019/i, ["scan.ts", "word.ts"]],
   ["Markdown fences", /[`~]\{3,\}/, ["scan.ts"]],
 ];
 
