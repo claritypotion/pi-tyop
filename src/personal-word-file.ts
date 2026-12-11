@@ -1,8 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { mkdir, open, rename, unlink } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { hasCode, withFileLock, type LockReleaseNotice } from "./file-lock.ts";
+import { readBoundedText, replaceTextFile } from "./file-io.ts";
+import { withFileLock, type LockReleaseNotice } from "./file-lock.ts";
 
 const MAX_WORD_UNITS = 128;
 const MAX_FILE_BYTES = 64 * 1024;
@@ -36,49 +35,12 @@ function sizeError(): RangeError {
 }
 
 async function readText(path: string): Promise<string> {
-  // O_NOFOLLOW also rejects a dangling link; O_NONBLOCK makes opening a FIFO
-  // safe until we can check the type of the open file itself.
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error: unknown) => {
-    if (hasCode(error, "ENOENT")) return undefined;
-    throw error;
-  });
-  if (file === undefined) return "";
-  try {
-    const stat = await file.stat();
-    if (!stat.isFile()) throw new Error("Personal word path is not a regular file");
-    if (stat.size > MAX_FILE_BYTES) throw sizeError();
-
-    // The file can grow after stat(), so enforce the cap during reading too.
-    const bytes = Buffer.allocUnsafe(MAX_FILE_BYTES + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      // eslint-disable-next-line no-await-in-loop -- The next read depends on this one's byte count.
-      const { bytesRead } = await file.read(bytes, length, bytes.length - length, null);
-      if (bytesRead === 0) return utf8.decode(bytes.subarray(0, length));
-      length += bytesRead;
-    }
-    throw sizeError();
-  } finally {
-    await file.close();
-  }
-}
-
-async function replaceFile(path: string, text: string): Promise<void> {
-  if (Buffer.byteLength(text, "utf8") > MAX_FILE_BYTES) throw sizeError();
-  const temp = `${path}.${randomUUID()}.tmp`;
-  const file = await open(temp, "wx", 0o600);
-  try {
-    try {
-      await file.writeFile(text, "utf8");
-      await file.sync();
-    } finally {
-      await file.close();
-    }
-    await rename(temp, path);
-  } catch (error) {
-    await unlink(temp).catch(() => {});
-    throw error;
-  }
+  return (await readBoundedText(path, {
+    maxBytes: MAX_FILE_BYTES,
+    decoder: utf8,
+    notRegularFile: "Personal word path is not a regular file",
+    sizeError,
+  })) ?? "";
 }
 
 export class PersonalWordFile {
@@ -113,7 +75,8 @@ export class PersonalWordFile {
         const boundary = !bom && remaining.startsWith("\uFEFF") ? (lines[0]?.eol || "\n") : "";
         updated = bom + boundary + remaining;
       }
-      await replaceFile(this.#path, updated);
+      if (Buffer.byteLength(updated, "utf8") > MAX_FILE_BYTES) throw sizeError();
+      await replaceTextFile(this.#path, () => updated);
       return { words: parse(updated).words, changed: true };
     });
     return { ...result, ...notice };

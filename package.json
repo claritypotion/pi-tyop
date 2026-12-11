@@ -39,6 +39,7 @@
     "src/dictionary.ts",
     "src/editor.ts",
     "src/extension.ts",
+    "src/file-io.ts",
     "src/file-lock.ts",
     "src/hunspell-wasm.ts",
     "src/paint.ts",
