@@ -154,7 +154,8 @@ export function registerTyop(pi: ExtensionAPI, load: ConstructorParameters<typeo
     const saved = await readGlobalSettings(ui, globalPath);
     if (session.closed) return;
     if (saved) settings = saved;
-    await showSettingsPanel(ui, () => session.activationState, saved, (enabled) => setSession(ui, enabled), async (change) => {
+    const effectiveState = () => editor.checkAttachment(ui) === "ready" ? session.activationState : "off";
+    await showSettingsPanel(ui, effectiveState, saved, (enabled) => setSession(ui, enabled), async (change) => {
       if (session.closed) return undefined;
       const result = await updateSettingsFile(globalPath, change);
       if (!session.closed) {

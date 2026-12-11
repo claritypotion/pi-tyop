@@ -10,33 +10,65 @@ type EditorFactory = NonNullable<ReturnType<UI["getEditorComponent"]>>;
 export function createPiEditorHost(session: Pick<SpellSession, "active" | "checker" | "checkerVersion">) {
   const scheduler = createLatestScan(); // Keep the physical scan slot across editor replacements.
   let factory: EditorFactory | undefined;
+  let instance: { published: EditorFactory | undefined } | undefined;
   let attachment: ReturnType<typeof installUnderline>;
   let requestRender: (() => void) | undefined;
 
   function releaseInstance() {
-    attachment?.detach();
+    const previous = attachment;
+    instance = undefined;
     attachment = undefined;
     requestRender = undefined;
+    previous?.detach();
+  }
+
+  function retireFactory() {
+    factory = undefined;
+    releaseInstance();
+  }
+
+  function checkAttachment(ui: UI): "ready" | "editor-replaced" | "unsupported-editor" {
+    if (!instance) return "editor-replaced";
+    try {
+      if (ui.getEditorComponent() === instance.published) return attachment ? "ready" : "unsupported-editor";
+      retireFactory();
+      return "editor-replaced";
+    } catch {
+      retireFactory();
+      return "unsupported-editor";
+    }
   }
 
   return {
     attach(ui: UI): "ready" | "draft-present" | "unsupported-editor" {
+      const state = checkAttachment(ui);
+      if (state !== "editor-replaced") return state;
       try {
         const current = ui.getEditorComponent();
-        if (factory && current === factory) return attachment ? "ready" : "unsupported-editor";
         // Pi transfers text on a factory swap, not cursor or mode. In particular,
         // pi-vim's Ex bridge may invoke this command over a live draft.
         if (ui.getEditorText().length > 0) return "draft-present";
 
-        releaseInstance();
         const wrapper: EditorFactory = (tui, theme, keys) => {
+          // Pi publishes the outer factory before it delegates. Track that
+          // identity for this instance, separately from our live wrapper.
+          // Pi offers no way to check whether the caller returns this editor.
+          let owner: typeof instance;
+          if (factory === wrapper) {
+            try { owner = { published: ui.getEditorComponent() }; }
+            catch { retireFactory(); }
+          }
           const base = current ? current(tui, theme, keys) : new CustomEditor(tui, theme, keys, { embedWorkingStatus: true });
-          // Another extension may have captured this factory. Old wrappers become inert.
-          if (factory !== wrapper) return base;
+          if (!owner || factory !== wrapper) return base;
           releaseInstance();
-          const redraw = () => tui.requestRender();
-          attachment = installUnderline(base, () => session.checker, () => session.checkerVersion, {
+          instance = owner;
+          const stillCurrent = () => instance === owner && checkAttachment(ui) === "ready";
+          const redraw = () => { if (stillCurrent()) tui.requestRender(); };
+          // Direct replacements need not call our factory at all. Check also
+          // before rendering or reading the draft for a pending scan result.
+          attachment = installUnderline(base, () => stillCurrent() ? session.checker : undefined, () => session.checkerVersion, {
             requestRender: redraw,
+            stillCurrent,
             scheduler,
             onDiagnostic(issue) {
               if (!session.active) return;
@@ -51,19 +83,11 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
         ui.setEditorComponent(wrapper);
         return attachment ? "ready" : "unsupported-editor";
       } catch {
-        factory = undefined;
-        releaseInstance();
+        retireFactory();
         return "unsupported-editor";
       }
     },
-    checkAttachment(ui: UI): "ready" | "editor-replaced" | "unsupported-editor" {
-      try {
-        if (!factory || ui.getEditorComponent() !== factory) return "editor-replaced";
-        return attachment ? "ready" : "unsupported-editor";
-      } catch {
-        return "unsupported-editor";
-      }
-    },
+    checkAttachment,
     redraw() {
       requestRender?.();
     },
@@ -74,8 +98,7 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
     close() {
       // Restoring the factory via Pi would recreate the editor, and could also
       // clobber a newer factory. Retire ours in place and detach only our render.
-      factory = undefined;
-      releaseInstance();
+      retireFactory();
     },
   };
 }

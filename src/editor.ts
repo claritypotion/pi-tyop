@@ -18,6 +18,8 @@ type RenderIssue = "unsupported-host" | "unpaintable-row" | "scanner-failure";
 type RenderOptions = {
   requestRender(): void;
   scheduler?: ReturnType<typeof createLatestScan>;
+  /** Revalidate after host layout hooks, just before handing work to the scanner. */
+  stillCurrent?(): boolean;
   /** Report each kind once per attachment, without including editor contents. */
   onDiagnostic?(issue: RenderIssue): void;
   /** Benchmark only: elapsed time projecting/painting ranges, including map construction on a miss. */
@@ -90,6 +92,7 @@ export function installUnderline(
         const check = getChecker();
         if (!check) return undefined;
         const current = readDraft();
+        if (!attached || options?.stillCurrent?.() === false) return undefined;
         return current?.sample ? { sample: current.sample, revision: getDictionaryRevision(), scan: check } : undefined;
       } catch {
         unsupported();
@@ -109,7 +112,7 @@ export function installUnderline(
       try {
         const check = getChecker();
         if (!check) {
-          reset();
+          if (attached) reset();
           return rows;
         }
         const { lastWidth, scrollOffset, renderedVisibleLineCount: count } = editor;
@@ -145,6 +148,7 @@ export function installUnderline(
           finally { try { timePaint(performance.now() - start); } catch { /* Benchmark must not break rendering. */ } }
         };
         let painted: readonly string[] = rows;
+        if (!attached || options?.stillCurrent?.() === false) return rows;
         let provisional: readonly Range[] | undefined;
         let inline: [ScanKey, readonly Range[], boolean] | undefined;
         const complete = (key: ScanKey, ranges: readonly Range[], failed: boolean) => {
