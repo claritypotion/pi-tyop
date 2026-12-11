@@ -207,9 +207,11 @@ test("a fix is written in a real Pi editor: in place, cycling on repeat, and und
   });
   /* oxlint-enable typescript/no-unsafe-type-assertion */
   const suggestions: Record<string, string[]> = { chekc: ["check", "cheek"], xqzvk: [] };
+  let lookup: Promise<void> | undefined;
   const host = createPiEditorHost({
     active: true, checkerVersion: 0, checker: async () => [],
     async suggester(sample, offset) {
+      await lookup;
       for (const match of sample.matchAll(/[a-z]+/g)) {
         const words = suggestions[match[0]];
         if (words && match.index <= offset && offset <= match.index + match[0].length) {
@@ -311,6 +313,24 @@ test("a fix is written in a real Pi editor: in place, cycling on repeat, and und
   await fix();
   assert.equal(editor.getText(), "Tiny check");
   assert.equal(notices.length, 2);
+
+  // The cursor left the word while its suggestions were looked up, so nothing was shown: the next press starts over.
+  editor.setText("Wee chekc");
+  editor.render(9);
+  let answer: (() => void) | undefined;
+  lookup = new Promise<void>((resolve) => { answer = resolve; });
+  const pending = host.fix(ui);
+  editor.handleInput("\x01"); // ctrl+a
+  answer?.();
+  await pending;
+  lookup = undefined;
+  assert.equal(notices.length, 2);
+  editor.handleInput("\x05"); // ctrl+e: back on the word
+  await fix();
+  assert.equal(editor.getText(), "Wee chekc");
+  assert.deepEqual(notices.slice(2), ["Suggestions: check, cheek"]);
+  await fix();
+  assert.equal(editor.getText(), "Wee check");
   editor.render(40);
 
   // A modal editor outside Insert mode, as pi-vim in Normal mode, keeps its cursor on a character.
