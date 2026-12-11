@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Published from GitHub Actions with npm provenance. No changes to Tyop itself.
+
 ## 0.2.1
 
 - Made Tyop installable from npm as `pi-tyop`. The `/tyop` command and saved word location are unchanged.
