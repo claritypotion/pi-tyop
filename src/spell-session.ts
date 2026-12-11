@@ -10,7 +10,7 @@ type Activation = {
   action: "on" | "off" | "sync-selection";
   ids?: readonly BuiltinDictionaryId[];
   checkEditor: () => AttachResult;
-  prepareEditor?: (() => AttachResult) | undefined;
+  prepareEditor?: ((isRequested: () => boolean) => AttachResult) | undefined;
   retryReplacedEditor?: boolean;
 };
 type DictionaryLoader = (ids: readonly BuiltinDictionaryId[], signal: AbortSignal) => Promise<AsyncDictionary>;
@@ -156,7 +156,7 @@ export class SpellSession {
       if (this.#request !== request) return { status: "superseded" };
       // Prepare while it is still safe to install the editor wrapper, before
       // waiting for the worker. Recheck ownership after any host callback.
-      const prepared = prepareEditor?.();
+      const prepared = prepareEditor?.(() => this.#request === request);
       if (this.#request !== request) return { status: "superseded" };
       if (prepared && prepared !== "ready") return editorFailure(prepared);
       request.canProbeEditor = true;

@@ -240,26 +240,28 @@ test("explicit on retries the pending load on a replacement editor with an empty
   assert.equal(app.notices.length, 1);
 });
 
-test("shutdown during a retry's draft check prevents a stale editor swap", options, async (t) => {
-  const app = await fixture(t);
-  await app.startLoading();
-  const displaced = app.displaceFactory();
-  let shutdown: Promise<void> | undefined;
-  app.onDraftRead(() => { shutdown = app.close("quit"); });
-  await app.run("on");
-  assert.ok(shutdown, "the retry reached the host's draft check");
-  await shutdown;
-  assert.equal(app.loadSignal?.aborted, true);
-  assert.equal(app.loadCount, 1);
-  assert.equal(app.swaps, 1);
-  assert.equal(app.editorFactory, displaced);
-  assert.equal(app.displacedPatched, false);
+for (const stop of ["shutdown", "off"] as const) {
+  test(`${stop} during a retry's draft check prevents a stale editor swap`, options, async (t) => {
+    const app = await fixture(t);
+    await app.startLoading();
+    const displaced = app.displaceFactory();
+    let stopping: Promise<void> | undefined;
+    app.onDraftRead(() => { stopping = stop === "shutdown" ? app.close("quit") : app.run("off"); });
+    await app.run("on");
+    assert.ok(stopping, "the retry reached the host's draft check");
+    await stopping;
+    assert.equal(app.loadSignal?.aborted, true);
+    assert.equal(app.loadCount, 1);
+    assert.equal(app.swaps, 1);
+    assert.equal(app.editorFactory, displaced);
+    assert.equal(app.displacedPatched, false);
 
-  app.ready();
-  await app.disposed;
-  assert.equal(app.publications, 0);
-  assert.deepEqual(app.notices, []);
-});
+    app.ready();
+    await app.disposed;
+    assert.equal(app.publications, 0);
+    assert.deepEqual(app.notices, stop === "shutdown" ? [] : ["Spell underlines off"]);
+  });
+}
 
 test("explicit on never recreates a displaced editor with a nonempty draft", options, async (t) => {
   const app = await fixture(t);

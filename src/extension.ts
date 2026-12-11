@@ -73,7 +73,7 @@ async function setActivation(
   const result = await session.activate({
     action, ids,
     checkEditor: () => editor.checkAttachment(ui),
-    prepareEditor: action === "on" ? () => editor.attach(ui) : undefined,
+    prepareEditor: action === "on" ? (isRequested) => editor.attach(ui, isRequested) : undefined,
     retryReplacedEditor: action === "on" && announce,
   });
   if (session.closed) return;
