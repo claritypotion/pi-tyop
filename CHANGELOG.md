@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Load spell dictionaries in the background so Pi can start without waiting. Tyop shows when dictionaries are still loading and leaves restored drafts alone.
+- Keep spell underlines when a compatible extension wraps the editor. If another extension replaces the editor outright, Tyop leaves the draft alone and stops decorating the old editor.
+- Report lock cleanup warnings separately from successful saves, and explain how to recover safely from a leftover lock.
+- Handle a spell check that completes inline without incorrectly reporting an incompatible editor.
+
 ## 0.2.3
 
 - Published from GitHub Actions with npm provenance. No changes to Tyop itself.
