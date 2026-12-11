@@ -25,13 +25,26 @@ async function acquireLock(lock: string): Promise<void> {
   }
 }
 
+export type LockReleaseNotice = { lockReleaseWarning?: string };
+
 /** Serialize cooperating writers without stealing a possibly live lock. */
-export async function withFileLock<T>(path: string, update: () => Promise<T>): Promise<T> {
+export async function withFileLock<T>(path: string, update: () => Promise<T>): Promise<{ result: T } & LockReleaseNotice> {
   const lock = `${path}.lock`;
   await acquireLock(lock);
+  let result: T;
   try {
-    return await update();
-  } finally {
+    result = await update();
+  } catch (error) {
+    // Preserve the update error if releasing the lock also fails.
+    await rmdir(lock).catch(() => {});
+    throw error;
+  }
+  try {
     await rmdir(lock);
+    return { result };
+  } catch (error) {
+    // The update succeeded; report cleanup separately so the caller can still apply the result.
+    const detail = error instanceof Error ? error.message : String(error);
+    return { result, lockReleaseWarning: `Tyop could not release lock ${lock} (${detail}). Future writes may time out while the lock remains.` };
   }
 }

@@ -6,7 +6,7 @@ Both packs are selected by default. Change the selection in `/tyop`. When checki
 
 ## Personal words
 
-Saved words are stored in `pi-spell/words/en.txt` relative to the Pi agent directory. If an interrupted write leaves `en.txt.lock` behind, close any Pi processes that might still be writing the list before removing the lock directory.
+Saved words are stored in `pi-spell/words/en.txt` relative to the Pi agent directory. If a write times out waiting for `en.txt.lock` (saved words) or `tyop.json.lock` (global settings), close all Pi processes using that agent directory before removing the lock directory named in the error. Do not remove a lock while a writer might still own it.
 
 ## Update the pinned release
 

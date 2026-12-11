@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { hasCode, withFileLock } from "./file-lock.ts";
+import { hasCode, withFileLock, type LockReleaseNotice } from "./file-lock.ts";
 
 const MAX_WORD_UNITS = 128;
 const MAX_FILE_BYTES = 64 * 1024;
@@ -76,7 +76,7 @@ async function replaceFile(path: string, text: string): Promise<void> {
     }
     await rename(temp, path);
   } catch (error) {
-    await unlink(temp);
+    await unlink(temp).catch(() => {});
     throw error;
   }
 }
@@ -92,12 +92,12 @@ export class PersonalWordFile {
     return parse(await readText(this.#path)).words;
   }
 
-  async edit(word: string, action: PersonalWordEdit): Promise<{ words: Set<string>; changed: boolean }> {
+  async edit(word: string, action: PersonalWordEdit): Promise<{ words: Set<string>; changed: boolean } & LockReleaseNotice> {
     const normalized = normalizePersonalWord(word);
     if (normalized === undefined) throw new TypeError("Expected a single English word");
 
     await mkdir(dirname(this.#path), { recursive: true, mode: 0o700 });
-    return withFileLock(this.#path, async () => {
+    const { result, ...notice } = await withFileLock(this.#path, async () => {
       const text = await readText(this.#path);
       const { bom, lines, words } = parse(text);
       if (words.has(normalized) === (action === "add")) return { words, changed: false };
@@ -116,5 +116,6 @@ export class PersonalWordFile {
       await replaceFile(this.#path, updated);
       return { words: parse(updated).words, changed: true };
     });
+    return { ...result, ...notice };
   }
 }
