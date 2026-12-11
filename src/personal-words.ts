@@ -1,3 +1,4 @@
+import type { LockReleaseNotice } from "./file-lock.ts";
 import { normalizePersonalWord, type PersonalWordEdit, type PersonalWordFile } from "./personal-word-file.ts";
 
 export type PersonalSnapshot = { readonly words: readonly string[] };
@@ -48,11 +49,11 @@ export class PersonalWords {
     return this.#queue(async () => this.#replaceSaved(await this.#file.read()));
   }
 
-  editSaved(word: string, action: PersonalWordEdit): Promise<boolean> {
+  editSaved(word: string, action: PersonalWordEdit): Promise<{ changed: boolean } & LockReleaseNotice> {
     const result = this.#queue(async () => {
-      const { words, changed } = await this.#file.edit(word, action);
+      const { words, ...outcome } = await this.#file.edit(word, action);
       this.#replaceSaved(words); // Include changes from other Pi processes, even on a no-op.
-      return changed;
+      return outcome;
     });
     // Writes are ordered, so completion of the last one covers earlier writes.
     this.#pendingEdit = this.#tail;

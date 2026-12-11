@@ -56,6 +56,7 @@ async function editWord(session: SpellSession, editor: EditorHost, ui: UI, comma
     if (!result || session.closed) return;
     if (result.redraw && session.active) editor.redraw();
     ui.notify(wordEditMessage(action, word, label, result.changed), "info");
+    if (result.lockReleaseWarning) ui.notify(result.lockReleaseWarning, "warning");
   } catch (error) {
     if (session.closed) return;
     const reason = error instanceof Error ? error.message : "Unknown error";
@@ -134,6 +135,7 @@ export default function tyopExtension(pi: ExtensionAPI) {
       if (!session.closed) {
         settings = result.settings;
         if (result.status === "saved") ui.notify("Global defaults saved", "info");
+        if (result.lockReleaseWarning) ui.notify(result.lockReleaseWarning, "warning");
         await setActivation(session, editor, ui, "sync-selection", settings.dictionaries, true);
       }
       return result;

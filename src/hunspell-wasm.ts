@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -47,7 +48,7 @@ function withString<T>(wasm: HunspellModule, text: string, run: (ptr: number) =>
 export async function loadHunspellWasm(artifactDir: string, files: DictionaryFiles): Promise<DisposableDictionary> {
   const affText = new TextDecoder("utf-8", { fatal: true }).decode(files.aff);
   if (!/^SET[ \t]+UTF-8[ \t]*\r?$/im.test(affText)) throw new Error("Hunspell WASM requires a UTF-8 dictionary");
-  new TextDecoder("utf-8", { fatal: true }).decode(files.dic);
+  if (!isUtf8(files.dic)) throw new TypeError("Hunspell dictionary data is not valid UTF-8");
 
   const loaderUrl = pathToFileURL(join(artifactDir, "hunspell.mjs"));
   const imported: unknown = await import(loaderUrl.href);

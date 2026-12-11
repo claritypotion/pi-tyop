@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { DEFAULT_DICTIONARY_IDS } from "./dictionary.ts";
-import { hasCode, withFileLock } from "./file-lock.ts";
+import { hasCode, withFileLock, type LockReleaseNotice } from "./file-lock.ts";
 import { DEFAULT_TYOP_SETTINGS, parseTyopSettings, type TyopSettings, type TyopSettingsChange, type TyopSettingsUpdate } from "./settings.ts";
 
 const MAX_FILE_BYTES = 64 * 1024;
@@ -97,15 +97,16 @@ async function replaceFile(path: string, settings: TyopSettings): Promise<void> 
 }
 
 /** Re-read under the lock so a stale panel cannot overwrite unrelated settings. */
-export async function updateSettingsFile(path: string, change: TyopSettingsChange): Promise<TyopSettingsUpdate> {
+export async function updateSettingsFile(path: string, change: TyopSettingsChange): Promise<TyopSettingsUpdate & LockReleaseNotice> {
   const target = resolve(path);
   try {
     await mkdir(dirname(target), { recursive: true, mode: 0o700 });
-    return await withFileLock(target, async () => {
-      const result = applyChange(await readGlobal(target), change);
-      if (result.status === "saved") await replaceFile(target, result.settings);
-      return result;
+    const { result, ...notice } = await withFileLock(target, async () => {
+      const update = applyChange(await readGlobal(target), change);
+      if (update.status === "saved") await replaceFile(target, update.settings);
+      return update;
     });
+    return { ...result, ...notice };
   } catch (error) {
     throw settingsFileError("write", path, error);
   }

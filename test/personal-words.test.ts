@@ -32,16 +32,29 @@ test("saved refreshes see other writers and removals affect only the specified s
   });
   await words.reloadSaved();
   words.editSession("word", "add");
-  assert.equal(await words.editSaved("word", "remove"), true);
+  assert.deepEqual(await words.editSaved("word", "remove"), { changed: true });
   assert.equal(words.accepts("word"), true);
   words.editSession("word", "remove");
   assert.equal(words.accepts("word"), false);
   assert.equal(words.accepts("other"), true);
 
   saved = new Set(["outside"]);
-  assert.equal(await words.editSaved("outside", "add"), false);
+  assert.deepEqual(await words.editSaved("outside", "add"), { changed: false });
   assert.equal(words.accepts("outside"), true);
   assert.equal(words.accepts("other"), false);
+});
+
+test("a saved edit refreshes the overlay even when it is a no-op with a lock warning", async () => {
+  const lockReleaseWarning = "Tyop could not release lock /example/en.txt.lock";
+  const words = new PersonalWords({
+    read: () => Promise.resolve(new Set()),
+    edit: () => Promise.resolve({ words: new Set(["outside"]), changed: false, lockReleaseWarning }),
+  });
+  assert.deepEqual(words.snapshot().words, []);
+  assert.deepEqual(await words.editSaved("outside", "add"), { changed: false, lockReleaseWarning });
+  assert.deepEqual(words.snapshot().words, ["outside"]);
+  assert.equal(words.accepts("outside"), true);
+  assert.equal(words.revision, 1);
 });
 
 test("a slow refresh cannot overwrite a newer saved edit, and failures leave the overlay intact", async () => {
@@ -63,7 +76,7 @@ test("a slow refresh cannot overwrite a newer saved edit, and failures leave the
   assert.ok(reader.finish);
   reader.finish(new Set(["oldword"]));
   await pendingRead;
-  assert.equal(await pendingEdit, true);
+  assert.deepEqual(await pendingEdit, { changed: true });
   assert.equal(words.accepts("newword"), true);
   assert.equal(words.accepts("oldword"), false);
   const revision = words.revision;
@@ -88,6 +101,6 @@ test("shutdown can drain a pending save, with a bounded wait for a stalled write
   assert.ok(writer.finish);
   writer.finish();
   await drain;
-  assert.equal(await edit, true);
+  assert.deepEqual(await edit, { changed: true });
   assert.equal(drained, true);
 });

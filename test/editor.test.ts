@@ -340,6 +340,46 @@ function editorFixture() {
   return { editor: new Editor(), rows };
 }
 
+test("inline completion requests a redraw only if it changes the returned frame", () => {
+  const exact = [{ start: 0, end: 5 }];
+  for (const alreadyExact of [true, false]) {
+    const { editor } = editorFixture();
+    const issues: string[] = [];
+    let redraws = 0;
+    let done = false;
+    const scheduler: ReturnType<typeof createLatestScan> = {
+      reset() { done = false; },
+      rangesFor(target, view) {
+        if (done) return exact;
+        done = true;
+        view.complete(target, exact, false);
+        return alreadyExact ? exact : [];
+      },
+    };
+    assert.ok(installUnderline(editor, () => () => Promise.resolve(exact), undefined,
+      { scheduler, requestRender: () => { redraws++; }, onDiagnostic: (issue) => issues.push(issue) }));
+    assert.equal(editor.render(20)[1], alreadyExact ? u("chekc") : "chekc");
+    assert.equal(redraws, alreadyExact ? 0 : 1);
+    assert.equal(editor.render(20)[1], u("chekc"));
+    assert.deepEqual(issues, []);
+  }
+});
+
+test("a scanner throwing before returning a promise fails closed without a host diagnostic", () => {
+  const { editor, rows } = editorFixture();
+  const issues: string[] = [];
+  let redraws = 0;
+  let attempts = 0;
+  const check = () => { attempts++; throw new Error("checker failed"); };
+  assert.ok(installUnderline(editor, () => check, undefined,
+    { requestRender: () => { redraws++; }, onDiagnostic: (issue) => issues.push(issue) }));
+  assert.equal(editor.render(20), rows);
+  assert.equal(editor.render(20), rows);
+  assert.equal(attempts, 1);
+  assert.equal(redraws, 0);
+  assert.deepEqual(issues, ["scanner-failure"]);
+});
+
 test("rejects unsupported or unpatchable hosts and fails closed if geometry breaks", async () => {
   const { idle, checker } = manualWorker();
   const { editor, rows } = editorFixture();

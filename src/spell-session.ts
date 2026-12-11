@@ -1,4 +1,5 @@
 import { DEFAULT_DICTIONARY_IDS, type BuiltinDictionaryId } from "./dictionary.ts";
+import type { LockReleaseNotice } from "./file-lock.ts";
 import type { PersonalWordEdit } from "./personal-word-file.ts";
 import type { PersonalWords } from "./personal-words.ts";
 import type { Range } from "./scan.ts";
@@ -166,12 +167,14 @@ export class SpellSession {
     }
   }
 
-  async editWord(action: PersonalWordEdit, word: string, temporary: boolean): Promise<{ changed: boolean; redraw: boolean } | undefined> {
+  async editWord(
+    action: PersonalWordEdit, word: string, temporary: boolean,
+  ): Promise<({ changed: boolean; redraw: boolean } & LockReleaseNotice) | undefined> {
     if (this.closed) return undefined;
     const before = this.#personal.revision;
-    const changed = temporary ? this.#personal.editSession(word, action) : await this.#personal.editSaved(word, action);
+    const outcome = temporary ? { changed: this.#personal.editSession(word, action) } : await this.#personal.editSaved(word, action);
     if (this.closed) return undefined;
-    return { changed, redraw: this.active && this.#personal.revision !== before };
+    return { ...outcome, redraw: this.active && this.#personal.revision !== before };
   }
 
   async close(): Promise<void> {

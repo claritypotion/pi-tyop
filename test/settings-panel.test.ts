@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import fs, { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,6 +10,7 @@ import { Worker } from "node:worker_threads";
 import { initTheme, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getKeybindings } from "@earendil-works/pi-tui";
 import tyopExtension from "../src/extension.ts";
+import { readSettingsFile } from "../src/settings-file.ts";
 import { showSettingsPanel } from "../src/settings-panel.ts";
 
 type UI = ExtensionContext["ui"];
@@ -70,6 +72,84 @@ for (const state of ["disposed before success", "disposed before failure", "stil
     assert.deepEqual(errors, []);
   });
 }
+
+test("committed settings and saved words are reported as successes with lock release warnings", { timeout: 5_000 }, async (t) => {
+  const agentDir = await mkdtemp(join(tmpdir(), "tyop-release-panel-"));
+  const settingsPath = join(agentDir, "tyop.json");
+  const wordPath = join(agentDir, "pi-spell", "words", "en.txt");
+  const previousDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+
+  // Make real rmdir fail only for these locks, after the corresponding write completes.
+  const rmdir = fs.rmdir.bind(fs);
+  const release = t.mock.method(fs, "rmdir", async (path: Parameters<typeof rmdir>[0], options?: Parameters<typeof rmdir>[1]) => {
+    if (path === `${settingsPath}.lock` || path === `${wordPath}.lock`) await writeFile(join(path, "blocker"), "");
+    await rmdir(path, options);
+  });
+  syncBuiltinESMExports();
+  t.after(async () => {
+    release.mock.restore();
+    syncBuiltinESMExports();
+    if (previousDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousDir;
+    await rm(agentDir, { recursive: true, force: true });
+  });
+
+  initTheme("dark");
+  type CommandHandler = Parameters<ExtensionAPI["registerCommand"]>[1]["handler"];
+  let command: CommandHandler | undefined;
+  const closed = deferred<void>();
+  const panelReady = deferred<Awaited<ReturnType<Factory>>>();
+  const settingsSettled = deferred<void>();
+  const notices: { message: string; level: string }[] = [];
+  /* oxlint-disable typescript/no-unsafe-type-assertion, typescript/no-unsafe-class-instance-assignment -- Only model the Pi UI members exercised in this test. */
+  const ui = {
+    getEditorText: () => "",
+    notify(message: string, level: string) { notices.push({ message, level }); },
+    async custom(factory: Factory) {
+      panelReady.resolve(await factory(
+        { requestRender: () => {
+          if (notices.some(({ level }) => level !== "info")) settingsSettled.resolve();
+        } } as unknown as Parameters<Factory>[0],
+        { fg: (_color: string, text: string) => text } as Parameters<Factory>[1],
+        getKeybindings() as Parameters<Factory>[2], () => closed.resolve(),
+      ));
+      return closed.promise;
+    },
+  } as unknown as UI;
+  tyopExtension({
+    on() {},
+    registerCommand(_name: string, { handler }: { handler: CommandHandler }) { command = handler; },
+  } as unknown as ExtensionAPI);
+  const context = { ui, mode: "tui", hasUI: true } as Parameters<CommandHandler>[1];
+  /* oxlint-enable typescript/no-unsafe-type-assertion, typescript/no-unsafe-class-instance-assignment */
+  assert.ok(command);
+  const open = command("", context);
+  const panel = await panelReady.promise;
+  assert.ok(typeof panel.handleInput === "function");
+  const row = (label: string) => panel.render(80).map(stripVTControlCharacters).find((line) => line.includes(label)) ?? "";
+  assert.match(row("Global spell checking"), /\boff$/);
+  assert.match(row("Dictionaries"), /US and British English/);
+  // Another Pi changes the selection while this panel is open. The dictionary
+  // row can only reflect that change if the panel applies the committed result.
+  await writeFile(settingsPath, JSON.stringify({ enabled: false, dictionaries: ["en-US"] }));
+  panel.handleInput("\u001B[B"); // Select global defaults, not the session switch.
+  panel.handleInput(" ");
+  await settingsSettled.promise;
+  assert.match(row("Global spell checking"), /\bon$/);
+  assert.match(row("Dictionaries"), /US English/);
+  assert.deepEqual(await readSettingsFile(settingsPath), { enabled: true, dictionaries: ["en-US"] });
+  panel.handleInput("\u001B");
+  await open;
+
+  await command("add tyop", context);
+  assert.equal(await readFile(wordPath, "utf8"), "tyop\n");
+  assert.deepEqual(notices.map(({ level }) => level), ["info", "warning", "info", "warning"]);
+  assert.equal(notices[0]?.message, "Global defaults saved");
+  assert.ok(notices[1]?.message.includes(`could not release lock ${settingsPath}.lock`));
+  assert.equal(notices[2]?.message, "Added tyop to your personal word list");
+  assert.ok(notices[3]?.message.includes(`could not release lock ${wordPath}.lock`));
+});
 
 test("an open settings panel reflects idle worker exit and can retry over a draft", { timeout: 20_000 }, async (t) => {
   const agentDir = await mkdtemp(join(tmpdir(), "tyop-worker-panel-"));
