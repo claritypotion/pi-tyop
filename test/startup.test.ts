@@ -103,7 +103,7 @@ async function fixture(t: TestContext, initialDraft = "") {
       const pending = which === "first" ? first : replacement;
       pending.worker.resolve({
         ids: ["en-US", "en-GB"], scan: async () => ({ ranges: [], dictionaryChecks: 0 }),
-        onFailure() { publications++; }, dispose: () => pending.disposed.resolve(),
+        failed: false, onFailure() { publications++; }, dispose: () => pending.disposed.resolve(),
       });
     },
     fail() { first.worker.reject(new Error("fixture load failure")); },

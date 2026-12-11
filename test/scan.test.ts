@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { scanMisspellings } from "../src/scan.ts";
+import { MAX_DRAFT_UNITS, MAX_RANGES, retainRanges, scanMisspellings } from "../src/scan.ts";
 
 const rejectAll = () => false;
+const scanAll = (text: string) => scanMisspellings(text, rejectAll);
 const words = (draft: string) => scanMisspellings(draft, rejectAll).map(({ start, end }) => draft.slice(start, end));
 
 test("ignores fenced code, with matching markers and adequate closing widths", () => {
@@ -88,4 +89,36 @@ test("inline scanning respects the UTF-16 cap and the range cap", () => {
   });
   assert.equal(ranges.length, 256);
   assert.deepEqual(ranges.at(-1), { start: 1275, end: 1279 });
+});
+
+test("stable prose and Markdown context retain prefix and shifted suffix ranges, not edited tokens", () => {
+  const before = "tyop `inline\ncode` chekc\n~~~\nerorr\n~~~\nmispell";
+  const after = before.replace("chekc", "expanded");
+  assert.deepEqual(retainRanges(before, after, scanAll(before)), ["tyop", "mispell"].map((word) => ({
+    start: after.indexOf(word), end: after.indexOf(word) + word.length,
+  })));
+  assert.deepEqual(retainRanges("x", "xy", scanAll("x")), []);
+});
+
+test("ambiguous paste, Markdown, command and terminal control edits do not retain stale marks", () => {
+  for (const [before, after] of [
+    ["tyop `chekc\nerorr", "tyop `chekc\nerorr`"],
+    ["tyop\n~~~\ncode\n~~~\nerorr", "tyop\n~~~\ncode\n~~~ nope\nerorr"],
+    ["tyop\n~~~\nerorr", "tyop\n    ~~~\nerorr"],
+    ["tyop [paste #42 +3 lines", "tyop [paste #42 +3 lines]"],
+    [" tyop erorr", " /tyop erorr"],
+    ["tyop erorr", "tyop erorr\x1b"],
+  ] as const) {
+    assert.deepEqual(retainRanges(before, after, scanAll(before)), [], `${before} -> ${after}`);
+  }
+});
+
+test("lookahead trimming and the misspelling cap cannot preserve boundary tokens incorrectly", () => {
+  const before = `${" ".repeat(MAX_DRAFT_UNITS - 5)}chekc `;
+  const after = before.slice(0, MAX_DRAFT_UNITS) + "x";
+  assert.deepEqual(scanAll(before), [{ start: MAX_DRAFT_UNITS - 5, end: MAX_DRAFT_UNITS }]);
+  assert.deepEqual(retainRanges(before, after, scanAll(before)), []);
+  const capped = "x ".repeat(MAX_RANGES);
+  assert.equal(retainRanges(capped, `new ${capped}`, scanAll(capped)).length, 0);
+  assert.equal(retainRanges(capped, `${capped}new`, scanAll(capped)).length, MAX_RANGES);
 });

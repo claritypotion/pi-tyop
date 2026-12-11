@@ -147,16 +147,16 @@ test("idle worker exit requests a repaint that clears visible marks; explicit on
   await session.close();
 });
 
-test("verdict cache is bounded, case sensitive, apostrophe normalized and caches misses", () => {
+test("verdict cache is bounded, case sensitive and caches misses", () => {
   const checked: string[] = [];
   const correct = cacheVerdicts((word) => { checked.push(word); return word === "Can't"; }, 2);
-  assert.equal(correct("Can’t"), true);
+  assert.equal(correct("Can't"), true);
   assert.equal(correct("can't"), false);
   assert.equal(correct("Can't"), true); // promote the older entry
   assert.equal(correct("cant"), false);
-  assert.equal(correct("Can’t"), true);
+  assert.equal(correct("Can't"), true);
   assert.equal(correct("can't"), false); // evicted lowercase entry
-  assert.equal(correct("can’t"), false);
+  assert.equal(correct("can't"), false);
   assert.deepEqual(checked, ["Can't", "can't", "cant", "can't"]);
   const huge = "a".repeat(129);
   correct(huge);

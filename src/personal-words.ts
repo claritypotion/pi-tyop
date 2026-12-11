@@ -1,5 +1,6 @@
 import type { LockReleaseNotice } from "./file-lock.ts";
-import { normalizePersonalWord, type PersonalWordEdit, type PersonalWordFile } from "./personal-word-file.ts";
+import type { PersonalWordEdit, PersonalWordFile } from "./personal-word-file.ts";
+import { normalizePersonalWord } from "./word.ts";
 
 export type PersonalSnapshot = { readonly words: readonly string[] };
 

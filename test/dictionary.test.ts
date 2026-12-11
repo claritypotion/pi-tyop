@@ -13,7 +13,7 @@ test("checks real English inflections and contractions and can generate suggesti
 });
 
 test("the built-in set accepts both dialects by default", async (t) => {
-  const dictionaries = await loadDictionaries();
+  const dictionaries = await loadDictionaries(["en-US", "en-GB"]);
   t.after(() => dictionaries.dispose());
   for (const word of ["color", "colour", "favorite", "favourite"]) assert.equal(dictionaries.correct(word), true, word);
   assert.equal(dictionaries.correct("colur"), false);

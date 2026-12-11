@@ -1,6 +1,6 @@
 import { paintRow } from "./paint.ts";
 import { projectRanges, type VisualRow } from "./project-ranges.ts";
-import { MAX_DRAFT_UNITS, type Range } from "./scan.ts";
+import { MAX_DRAFT_UNITS, mayContainPasteMarker, type Range } from "./scan.ts";
 import { createLatestScan, matchesPrefix, sameKey, snapshotDraft, type DraftSnapshot, type ScanKey, type ScanTarget } from "./spell-render-state.ts";
 
 type Layout = {
@@ -46,7 +46,7 @@ function differs(a: readonly string[], b: readonly string[]): boolean {
 function prefixMayContainPaste({ lines, starts }: DraftSnapshot): boolean {
   // Pi 1.8 only merges segments beginning with this exact introducer. Inspect
   // whole logical lines: a marker can cross the scanner's code-unit limit.
-  return starts.some((_, i) => lines[i]?.includes("[paste #"));
+  return starts.some((_, i) => mayContainPasteMarker(lines[i] ?? ""));
 }
 
 // Pi 1.8 has no decoration API. Wrap rendering only; don't take ownership of
@@ -54,13 +54,13 @@ function prefixMayContainPaste({ lines, starts }: DraftSnapshot): boolean {
 export function installUnderline(
   base: { render: (width: number) => readonly string[] },
   getChecker: () => ScanTarget["scan"] | undefined,
-  getDictionaryRevision: () => number = () => 0,
-  options?: RenderOptions,
+  getDictionaryRevision: () => number,
+  options: RenderOptions,
 ): UnderlineAttachment | undefined {
   const editor = base as typeof base & Partial<Layout>;
   const reported = new Set<RenderIssue>();
   function diagnostic(issue: RenderIssue) {
-    if (!options?.onDiagnostic || reported.has(issue)) return;
+    if (!options.onDiagnostic || reported.has(issue)) return;
     reported.add(issue);
     try { options.onDiagnostic(issue); } catch { /* Diagnostics must not break host rendering. */ }
   }
@@ -81,18 +81,18 @@ export function installUnderline(
 
     const layoutFor = buildVisualLineMap.bind(editor);
     const readPadding = getPaddingX.bind(editor);
-    const timePaint = options?.onPaintTiming;
+    const timePaint = options.onPaintTiming;
     let attached = true;
     let draft: DraftSnapshot | undefined;
     let mapped: { prefix: readonly string[]; width: number; rows: readonly VisualRow[] } | undefined;
     const readDraft = () => draft = snapshotDraft(getLines.call(editor), MAX_LAYOUT_UNITS, draft);
-    const scan = options?.scheduler ?? createLatestScan();
+    const scan = options.scheduler ?? createLatestScan();
     function readCurrent(): ScanTarget | undefined {
       try {
         const check = getChecker();
         if (!check) return undefined;
         const current = readDraft();
-        if (!attached || options?.stillCurrent?.() === false) return undefined;
+        if (!attached || options.stillCurrent?.() === false) return undefined;
         return current?.sample ? { sample: current.sample, revision: getDictionaryRevision(), scan: check } : undefined;
       } catch {
         unsupported();
@@ -148,7 +148,7 @@ export function installUnderline(
           finally { try { timePaint(performance.now() - start); } catch { /* Benchmark must not break rendering. */ } }
         };
         let painted: readonly string[] = rows;
-        if (!attached || options?.stillCurrent?.() === false) return rows;
+        if (!attached || options.stillCurrent?.() === false) return rows;
         let provisional: readonly Range[] | undefined;
         let inline: [ScanKey, readonly Range[], boolean] | undefined;
         const complete = (key: ScanKey, ranges: readonly Range[], failed: boolean) => {
@@ -159,7 +159,7 @@ export function installUnderline(
           }
           try {
             if (failed) diagnostic("scanner-failure");
-            if (!options || (sameKey(target, key) && equalRanges(provisional, ranges))) return;
+            if (sameKey(target, key) && equalRanges(provisional, ranges)) return;
             // Do not compare old rendered rows against potentially changed paste geometry.
             if (!sameKey(target, key) || draft !== current || prefixMayContainPaste(current)
               || differs(painted, paint(ranges))) options.requestRender();

@@ -8,6 +8,8 @@ import { createLatestScan } from "../src/spell-render-state.ts";
 
 const u = (text: string) => `\x1b[4:3m\x1b[58:2::255:85:85m${text}\x1b[59m\x1b[24m`;
 const plain = (text: string) => text;
+const fixedRevision = () => 0;
+const noRedraw = { requestRender() {} };
 
 function manualWorker() {
   let pending: (() => void) | undefined;
@@ -71,7 +73,7 @@ test("wraps and scrolls without changing borders, completion rows, editor object
     render(_width: number) { assert.equal(this, editor); return rows; },
   };
   let on = true;
-  assert.ok(installUnderline(editor, () => on ? checker(() => false) : undefined));
+  assert.ok(installUnderline(editor, () => on ? checker(() => false) : undefined, fixedRevision, noRedraw));
   assert.equal(editor.render(7), rows);
   await idle();
   assert.deepEqual(editor.render(7), ["top", ` ${u("kc")} `, ` ${u("chekc")} `, "bottom", " completion"]);
@@ -99,7 +101,7 @@ test("defers only the word touching the insert cursor and repaints on mode or cu
   let layouts = 0;
   const map = editor.buildVisualLineMap;
   editor.buildVisualLineMap = () => { layouts++; return map(); };
-  assert.ok(installUnderline(editor, () => checker(() => { lookups++; return false; })));
+  assert.ok(installUnderline(editor, () => checker(() => { lookups++; return false; }), fixedRevision, noRedraw));
   const row = () => editor.render(20)[1];
   assert.equal(row(), "chekc erorr ");
   await idle();
@@ -137,7 +139,7 @@ test("an insert cursor at a wrap boundary suppresses both fragments of the activ
     ],
     render(_width: number) { return ["top", "che", "kc ", "teh", "bottom"]; },
   };
-  assert.ok(installUnderline(editor, () => checker(() => false)));
+  assert.ok(installUnderline(editor, () => checker(() => false), fixedRevision, noRedraw));
   editor.render(3);
   await idle();
   assert.deepEqual(editor.render(3), ["top", "che", "kc ", u("teh"), "bottom"]);
@@ -166,7 +168,7 @@ test("a tail edit outside the scan prefix reuses the prefix layout and scan", as
       return ["top", ...lines, "bottom"];
     },
   };
-  assert.ok(installUnderline(editor, () => checker(() => { lookups++; return false; })));
+  assert.ok(installUnderline(editor, () => checker(() => { lookups++; return false; }), fixedRevision, noRedraw));
   editor.render(editor.lastWidth);
   await idle();
   assert.deepEqual(editor.render(editor.lastWidth), ["top", u("chekc"), tail, "bottom"]);
@@ -207,7 +209,7 @@ test("real Pi rewraps a collapsed paste made literal without changing the raw te
   let scans = 0;
   const scan = checker((word) => word !== "chekc");
   const check = (sample: string) => { scans++; return scan(sample); };
-  assert.ok(installUnderline(editor, () => check));
+  assert.ok(installUnderline(editor, () => check, fixedRevision, noRedraw));
   editor.render(25);
   await idle();
   assert.ok(editor.render(25)[1]?.includes(u("chekc")));
@@ -233,7 +235,7 @@ test("an incompatible rendered row does not prevent painting valid neighbors", a
     render(_width: number) { return rows; },
   };
   const issues: string[] = [];
-  assert.ok(installUnderline(editor, () => checker(() => false), undefined,
+  assert.ok(installUnderline(editor, () => checker(() => false), fixedRevision,
     { requestRender() {}, onDiagnostic: (issue) => issues.push(issue) }));
   assert.equal(editor.render(20), rows);
   await idle();
@@ -260,7 +262,7 @@ test("a checker revision repaints an unchanged draft without rebuilding its layo
     },
     render(_width: number) { return ["top", "colour", "bottom"]; },
   };
-  assert.ok(installUnderline(editor, () => checker(() => correct), () => revision));
+  assert.ok(installUnderline(editor, () => checker(() => correct), () => revision, noRedraw));
   const row = () => editor.render(20)[1];
   const settle = async () => { assert.equal(row(), "colour"); await idle(); return row(); };
   assert.equal(await settle(), "colour");
@@ -293,7 +295,7 @@ test("keeps certified marks during scan pacing and redraws only if visible marks
     render(_width: number) { return ["top", draft, "bottom"]; },
   };
   const scan = checker((word) => word !== "chekc" && word !== "erorr" && word !== "tyop");
-  assert.ok(installUnderline(editor, () => (text) => { scans++; return scan(text); }, undefined,
+  assert.ok(installUnderline(editor, () => (text) => { scans++; return scan(text); }, fixedRevision,
     { scheduler, requestRender: () => { redraws++; } }));
   const row = () => editor.render(80)[1];
   assert.equal(row(), draft);
@@ -352,7 +354,7 @@ test("inline completion requests a redraw only if it changes the returned frame"
         return alreadyExact ? exact : [];
       },
     };
-    assert.ok(installUnderline(editor, () => () => Promise.resolve(exact), undefined,
+    assert.ok(installUnderline(editor, () => () => Promise.resolve(exact), fixedRevision,
       { scheduler, requestRender: () => { redraws++; }, onDiagnostic: (issue) => issues.push(issue) }));
     assert.equal(editor.render(20)[1], alreadyExact ? u("chekc") : "chekc");
     assert.equal(redraws, alreadyExact ? 0 : 1);
@@ -367,7 +369,7 @@ test("a scanner throwing before returning a promise fails closed without a host 
   let redraws = 0;
   let attempts = 0;
   const check = () => { attempts++; throw new Error("checker failed"); };
-  assert.ok(installUnderline(editor, () => check, undefined,
+  assert.ok(installUnderline(editor, () => check, fixedRevision,
     { requestRender: () => { redraws++; }, onDiagnostic: (issue) => issues.push(issue) }));
   assert.equal(editor.render(20), rows);
   assert.equal(editor.render(20), rows);
@@ -384,10 +386,10 @@ test("rejects unsupported or unpatchable hosts and fails closed if geometry brea
   const render = editor.render;
   const incomplete = { render, getLines: editor.getLines, getPaddingX: editor.getPaddingX,
     buildVisualLineMap: editor.buildVisualLineMap };
-  assert.equal(installUnderline(incomplete, () => checker(() => false), undefined, options), undefined);
+  assert.equal(installUnderline(incomplete, () => checker(() => false), fixedRevision, options), undefined);
   assert.equal(incomplete.render, render);
-  assert.equal(installUnderline(Object.freeze(editorFixture().editor), () => checker(() => false), undefined, options), undefined);
-  assert.ok(installUnderline(editor, () => checker(() => false), undefined, options));
+  assert.equal(installUnderline(Object.freeze(editorFixture().editor), () => checker(() => false), fixedRevision, options), undefined);
+  assert.ok(installUnderline(editor, () => checker(() => false), fixedRevision, options));
   assert.equal(editor.render(20), rows);
   await idle();
   assert.equal(editor.render(20)[1], u("chekc"));
@@ -426,7 +428,7 @@ test("detach restores the original render and its property ownership", () => {
   const { checker } = manualWorker();
   const { editor } = editorFixture();
   const inherited = editor.render;
-  const attachment = installUnderline(editor, () => checker(() => false));
+  const attachment = installUnderline(editor, () => checker(() => false), fixedRevision, noRedraw);
   assert.ok(attachment);
   assert.ok(Object.hasOwn(editor, "render"));
   attachment.detach();
@@ -436,7 +438,7 @@ test("detach restores the original render and its property ownership", () => {
 
   Object.defineProperty(editor, "render", { value: inherited, configurable: true });
   const own = Object.getOwnPropertyDescriptor(editor, "render");
-  const next = installUnderline(editor, () => checker(() => false));
+  const next = installUnderline(editor, () => checker(() => false), fixedRevision, noRedraw);
   assert.ok(next);
   next.detach();
   assert.deepEqual(Object.getOwnPropertyDescriptor(editor, "render"), own);
@@ -447,7 +449,7 @@ test("detach cancels pending work and is inert inside a later wrapper", async ()
   const { editor, rows } = editorFixture();
   let checkerReads = 0;
   let redraws = 0;
-  const attachment = installUnderline(editor, () => { checkerReads++; return checker(() => false); }, undefined,
+  const attachment = installUnderline(editor, () => { checkerReads++; return checker(() => false); }, fixedRevision,
     { requestRender: () => { redraws++; } });
   assert.ok(attachment);
   const captured = editor.render;
@@ -478,7 +480,7 @@ test("oversized uncollapsed drafts do not trigger additional wrapping or checks"
     buildVisualLineMap: () => { layouts++; return []; },
     render(_width: number) { return rows; },
   };
-  assert.ok(installUnderline(editor, () => checker(() => { lookups++; return false; })));
+  assert.ok(installUnderline(editor, () => checker(() => { lookups++; return false; }), fixedRevision, noRedraw));
   assert.equal(editor.render(20), rows);
   await idle();
   assert.equal(layouts, 0);

@@ -15,6 +15,8 @@ function asAsync(dictionaries: DictionarySet, ids: readonly BuiltinDictionaryId[
         dictionaryChecks: 0 };
     },
     dispose: () => dictionaries.dispose(),
+    failed: false,
+    onFailure() {},
   };
 }
 
@@ -204,15 +206,14 @@ test("failed dictionary replacement preserves active checking", async () => {
 test("a crashed checker invalidates its version and explicit on can replace it", async () => {
   let loads = 0;
   let retired = 0;
-  let failed = false;
-  const original = {
-    ...english(() => retired++),
-    get failed() { return failed; },
-  };
+  let fail: (() => void) | undefined;
+  const original = { ...english(() => retired++), onFailure(listener: () => void) { fail = listener; } };
   const session = new SpellSession(words(), async () => ++loads === 1 ? original : english());
   await session.activate({ action: "on", checkEditor: ready });
   const version = session.checkerVersion;
-  failed = true;
+  assert.ok(fail);
+  fail();
+  assert.equal(session.active, false);
   assert.ok(session.checkerVersion > version);
   const failedVersion = session.checkerVersion;
   assert.deepEqual(await session.activate({ action: "on", checkEditor: ready }), { status: "on", wordListUnreadable: false });

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { BuiltinDictionaryId } from "./dictionary.ts";
-import { normalizePersonalWord, PersonalWordFile, type PersonalWordEdit } from "./personal-word-file.ts";
+import { PersonalWordFile, type PersonalWordEdit } from "./personal-word-file.ts";
 import { PersonalWords } from "./personal-words.ts";
 import { createPiEditorHost } from "./pi-editor-host.ts";
 import { readSettingsFile, updateSettingsFile } from "./settings-file.ts";
@@ -9,6 +9,7 @@ import { showSettingsPanel } from "./settings-panel.ts";
 import { DEFAULT_TYOP_SETTINGS, dictionaryLabel } from "./settings.ts";
 import { SpellSession } from "./spell-session.ts";
 import { loadSpellWorker } from "./spell-worker-client.ts";
+import { normalizePersonalWord } from "./word.ts";
 
 const USAGE = "Usage: /tyop [on|off] or /tyop add|remove WORD [--session]";
 const WORD_USAGE = "Usage: /tyop add|remove WORD [--session] (one English word)";

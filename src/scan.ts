@@ -1,14 +1,29 @@
+import { foldApostrophes, isEnglishWord } from "./word.ts";
+
 export const MAX_DRAFT_UNITS = 8192;
+/** What a scan reads: the draft cap plus one unit of lookahead, to tell whether the last token is cut off. */
+export const SCAN_SAMPLE_UNITS = MAX_DRAFT_UNITS + 1;
 export const MAX_RANGES = 256;
 
 export type Range = { start: number; end: number };
+
+// Pi shows a large paste as one atomic marker that starts like this.
+const PASTE_MARKER_START = "[paste #";
+
+export function mayContainPasteMarker(text: string): boolean {
+  return text.includes(PASTE_MARKER_START);
+}
+
+const FENCE = " {0,3}(`{3,}|~{3,})";
+const fenceLines = new RegExp(`^${FENCE}([^\\r\\n]*)`, "gm");
+const fenceStart = new RegExp(`^${FENCE}`, "m");
 
 // Code blocks take precedence over inline spans. Recognize ordinary Markdown
 // fences, but not nested/list indentation or other Markdown block syntax.
 function* proseBlocks(text: string): Iterable<Range> {
   let start = 0;
   let open: string | undefined;
-  for (const match of text.matchAll(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)/gm)) {
+  for (const match of text.matchAll(fenceLines)) {
     const [, fence, rest = ""] = match;
     if (!fence) continue;
     if (open === undefined) {
@@ -32,13 +47,13 @@ function* proseWords(text: string): Iterable<Range & { word: string }> {
   for (const block of proseBlocks(text)) {
     for (const chunkMatch of text.slice(block.start, block.end).matchAll(chunks)) {
       const [chunk, backticks] = chunkMatch;
-      if (backticks || chunk.startsWith("[paste #") || /[\\/@]|::/.test(chunk) || /^(?:www\.|mailto:|--?[a-z0-9]|[#$])/i.test(chunk)) continue;
+      if (backticks || chunk.startsWith(PASTE_MARKER_START) || /[\\/@]|::/.test(chunk) || /^(?:www\.|mailto:|--?[a-z0-9]|[#$])/i.test(chunk)) continue;
       for (const token of chunk.matchAll(/[\p{L}\p{M}\p{N}_]+(?:['’.][\p{L}\p{M}\p{N}_]+)*/gu)) {
         // Allow simple Markdown emphasis, without checking parts of identifiers
         // or ASCII fragments of words in other alphabets.
         const emphasis = /^(_{1,2})([^_]+)\1$/.exec(token[0]);
         const word = emphasis?.[2] ?? token[0];
-        if (!/^[a-z]+(?:['’][a-z]+)*$/i.test(word) || /[a-z][A-Z]/.test(word)) continue;
+        if (!isEnglishWord(word) || /[a-z][A-Z]/.test(word)) continue;
         const start = block.start + chunkMatch.index + token.index + (emphasis?.[1]?.length ?? 0);
         yield { word, start, end: start + word.length };
       }
@@ -58,7 +73,7 @@ function trimPartialToken(draft: string, nextUnit: string | undefined): string {
   return draft.slice(0, end);
 }
 
-export function scannableDraft(text: string): string {
+function scannableDraft(text: string): string {
   const draft = text.slice(0, MAX_DRAFT_UNITS);
   // Don't strip formatting here: ranges must refer to unmodified source text.
   // Skip ESC and C1 controls, including incomplete formatting sequences.
@@ -72,7 +87,7 @@ export function scanMisspellings(text: string, correct: (word: string) => boolea
   const ranges: Range[] = [];
   const checked = new Map<string, boolean>();
   for (const { word, start, end } of proseWords(scannableDraft(text))) {
-    const key = word.replaceAll("’", "'");
+    const key = foldApostrophes(word);
     let isCorrect = checked.get(key);
     if (isCorrect === undefined) {
       isCorrect = correct(key);
@@ -83,4 +98,64 @@ export function scanMisspellings(text: string, correct: (word: string) => boolea
     if (ranges.length === MAX_RANGES) break;
   }
   return ranges;
+}
+
+const space = (unit: string) => /\s/.test(unit);
+
+/** Only retain token runs whose scanner context can be proved unchanged. */
+export function retainRanges(before: string, after: string, ranges: readonly Range[]): readonly Range[] {
+  if (!ranges.length) return ranges;
+  const old = scannableDraft(before);
+  const next = scannableDraft(after);
+  if (old === next) return ranges;
+  // A paste marker can cross the whitespace cuts used below. Also bail on
+  // unusual line separators: scanner fence anchors and tails treat them differently.
+  const ambiguous = /\[paste |[\u2028\u2029]/iu;
+  if (!next || !old || ambiguous.test(old) || ambiguous.test(next)) return [];
+
+  // Find unchanged text cut at shared whitespace. Compare effective drafts,
+  // not raw text beyond the cap. Ordinary scanner chunks can't cross these cuts.
+  let prefix = 0;
+  let boundary = 0;
+  while (prefix < old.length && old[prefix] === next[prefix]) {
+    if (space(old.charAt(prefix))) boundary = prefix;
+    prefix++;
+  }
+  let suffix = 0;
+  let tail = 0;
+  while (suffix < Math.min(old.length, next.length) - boundary && old.at(-1 - suffix) === next.at(-1 - suffix)) {
+    if (space(old.charAt(old.length - 1 - suffix))) tail = suffix;
+    suffix++;
+  }
+  const newTailStart = next.length - tail;
+  const oldTailStart = old.length - tail;
+  // The ordered backtick runs in each prose block must be identical. An
+  // edited backtick can retroactively close a span on an earlier line, and
+  // even edits without backticks may change a fence line's indentation/tail.
+  if (affectsMarkdown(old, boundary, oldTailStart) || affectsMarkdown(next, boundary, newTailStart)) return [];
+
+  const retained = ranges.filter(({ end }) => end <= boundary);
+  // An earlier edit can push a valid old range beyond the result cap. Only
+  // reuse the suffix when even one miss per new middle code unit fits.
+  if (tail && ranges.length < MAX_RANGES && ranges.length + newTailStart - boundary <= MAX_RANGES) {
+    const delta = next.length - old.length;
+    for (const { start, end } of ranges) {
+      if (start >= oldTailStart) retained.push({ start: start + delta, end: end + delta });
+    }
+  }
+  return retained;
+}
+
+function affectsMarkdown(draft: string, start: number, end: number): boolean {
+  const tick = draft.indexOf("`", start);
+  if (tick !== -1 && tick < end) return true;
+  // Include both cut lines: a changed suffix can turn a fence closer into
+  // ordinary text, even when its fence run lies in the common prefix.
+  let first = start;
+  while (first > 0 && !/[\r\n]/.test(draft.charAt(first - 1))) first--;
+  let last = end;
+  if (!/[\r\n]/.test(draft.charAt(end - 1))) {
+    while (last < draft.length && !/[\r\n]/.test(draft.charAt(last))) last++;
+  }
+  return fenceStart.test(draft.slice(first, last));
 }

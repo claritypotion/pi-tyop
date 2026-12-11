@@ -1,9 +1,9 @@
 import { parentPort } from "node:worker_threads";
 import { loadDictionaries } from "./dictionary.ts";
-import { normalizePersonalWord } from "./personal-word-file.ts";
 import { scanMisspellings } from "./scan.ts";
 import type { WorkerReply, WorkerRequest } from "./spell-worker-client.ts";
 import { cacheVerdicts } from "./verdict-cache.ts";
+import { normalizePersonalWord } from "./word.ts";
 
 if (!parentPort) throw new Error("Missing spell worker port");
 const port = parentPort;
