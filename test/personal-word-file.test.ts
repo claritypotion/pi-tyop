@@ -159,7 +159,9 @@ test("waits boundedly without stealing a stale lock or changing the file", async
   const before = await stat(lock);
   assert.deepEqual(await file.read(), new Set(["keep"]));
   const start = performance.now();
-  await assert.rejects(file.edit("word", "add"), /timed out.*lock/i);
+  await assert.rejects(file.edit("word", "add"), (error) => error instanceof Error
+    && error.message.includes(`Timed out waiting for lock: ${lock}`)
+    && error.message.includes("close all Pi processes using this agent directory before removing it"));
   assert.ok(performance.now() - start < 5000);
   assert.equal((await stat(lock)).ino, before.ino);
   assert.equal(await readFile(path, "utf8"), "keep\n");

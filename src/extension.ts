@@ -68,8 +68,15 @@ async function setActivation(
   session: SpellSession, editor: EditorHost, ui: UI, action: "on" | "off" | "sync-selection",
   ids: readonly BuiltinDictionaryId[], announce = false,
 ) {
-  const result = await session.activate(action, () => editor.attach(ui), ids);
-  if (!result || session.closed) return;
+  // Only a fresh enable can install the wrapper, synchronously before waiting
+  // for a worker. Startup completion and settings swaps only verify ownership.
+  const result = await session.activate(action, () => editor.checkAttachment(ui), ids,
+    action === "on" ? () => editor.attach(ui) : undefined);
+  if (session.closed) return;
+  if (!result) {
+    if (action === "on" && announce && session.activationState === "loading") ui.notify("Spell dictionaries are still loading.", "info");
+    return;
+  }
   switch (result.status) {
     case "off":
       editor.reset();
@@ -92,21 +99,35 @@ async function setActivation(
       editor.reset();
       ui.notify("This Pi editor does not expose a compatible layout for spell underlines.", "warning");
       break;
+    case "editor-replaced":
+      editor.reset();
+      ui.notify("Pi's editor was replaced. Retry /tyop on before composing a draft.", "warning");
+      break;
   }
 }
 
 export default function tyopExtension(pi: ExtensionAPI) {
+  registerTyop(pi, loadSpellWorker);
+}
+
+export function registerTyop(pi: ExtensionAPI, load: ConstructorParameters<typeof SpellSession>[1]) {
   // Keep the original on-disk location so renaming doesn't lose saved words.
   const wordPath = join(getAgentDir(), "pi-spell", "words", "en.txt");
   const globalPath = join(getAgentDir(), "tyop.json");
   let settings = DEFAULT_TYOP_SETTINGS;
   let sessionUI: UI | undefined;
-  const session = new SpellSession(new PersonalWords(new PersonalWordFile(wordPath)), loadSpellWorker, () => {
+  const session = new SpellSession(new PersonalWords(new PersonalWordFile(wordPath)), load, () => {
     try { editor.reset(); } finally {
       sessionUI?.notify("Tyop's spell checker stopped. Spell underlines are off; retry with /tyop on or in Tyop settings.", "warning");
     }
   });
   const editor = createPiEditorHost(session);
+
+  function startInBackground(ui: UI, action: "on" | "sync-selection", announce = false) {
+    void setActivation(session, editor, ui, action, settings.dictionaries, announce).catch(() => {
+      if (!session.closed) ui.notify("Could not enable spell underlines. Retry with /tyop on.", "error");
+    });
+  }
 
   // Pi runs this after every session_start handler (including pi-vim's).
   // The adapter still declines a factory swap if any handler supplied a draft.
@@ -116,7 +137,11 @@ export default function tyopExtension(pi: ExtensionAPI) {
     const saved = await readGlobalSettings(ui, globalPath);
     if (session.closed) return;
     settings = saved ?? DEFAULT_TYOP_SETTINGS;
-    if (settings.enabled) await setActivation(session, editor, ui, "on", settings.dictionaries);
+    if (settings.enabled) {
+      // Install the dormant render wrapper now, but don't gate Pi startup on
+      // worker readiness. SpellSession owns and cancels the detached request.
+      startInBackground(ui, "on");
+    }
   });
   pi.on("session_shutdown", async () => {
     try { editor.close(); } finally { await session.close(); }
@@ -129,14 +154,17 @@ export default function tyopExtension(pi: ExtensionAPI) {
     const saved = await readGlobalSettings(ui, globalPath);
     if (session.closed) return;
     if (saved) settings = saved;
-    await showSettingsPanel(ui, () => session.active, saved, (enabled) => setSession(ui, enabled), async (change) => {
+    const effectiveState = () => editor.checkAttachment(ui) === "ready" ? session.activationState : "off";
+    await showSettingsPanel(ui, effectiveState, saved, (enabled) => setSession(ui, enabled), async (change) => {
       if (session.closed) return undefined;
       const result = await updateSettingsFile(globalPath, change);
       if (!session.closed) {
         settings = result.settings;
         if (result.status === "saved") ui.notify("Global defaults saved", "info");
         if (result.lockReleaseWarning) ui.notify(result.lockReleaseWarning, "warning");
-        await setActivation(session, editor, ui, "sync-selection", settings.dictionaries, true);
+        // Keep the panel responsive if a save retargets the initial background load.
+        if (session.activationState === "loading") startInBackground(ui, "sync-selection", true);
+        else await setActivation(session, editor, ui, "sync-selection", settings.dictionaries, true);
       }
       return result;
     });

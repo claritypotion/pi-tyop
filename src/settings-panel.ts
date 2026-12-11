@@ -13,7 +13,7 @@ function toggle(id: string, label: string, enabled: boolean | undefined, descrip
 }
 
 export function showSettingsPanel(
-  ui: ExtensionContext["ui"], isSessionEnabled: () => boolean, globalSettings: TyopSettings | undefined,
+  ui: ExtensionContext["ui"], sessionState: () => "on" | "loading" | "off", globalSettings: TyopSettings | undefined,
   setSession: (enabled: boolean) => Promise<void>, updateGlobal: (change: TyopSettingsChange) => Promise<TyopSettingsUpdate | undefined>,
 ): Promise<void> {
   // Inline dialogs restore draft text with setText(); an overlay avoids resetting
@@ -34,7 +34,10 @@ export function showSettingsPanel(
     const nativeTheme = getSettingsListTheme();
     const listTheme = { ...nativeTheme, hint: (text: string) => nativeTheme.hint(text.replace("to cancel", "to close")) };
     const submenuTheme = { ...nativeTheme, hint: (text: string) => nativeTheme.hint(text.replace("to cancel", "to go back")) };
-    const sessionItem = toggle("session-enabled", "Session spell checking", isSessionEnabled(), "This session only.");
+    const sessionItem: SettingItem = {
+      id: "session-enabled", label: "Session spell checking", currentValue: sessionState(),
+      values: ["off", "on"], description: "This session only.",
+    };
     const globalItem = toggle("global-enabled", "Global spell checking", global?.enabled, "Default for new sessions.");
     const us = toggle("en-US", "US English (en-US)", global?.dictionaries.includes("en-US"));
     const gb = toggle("en-GB", "British English (en-GB)", global?.dictionaries.includes("en-GB"));
@@ -54,7 +57,7 @@ export function showSettingsPanel(
     const items = [sessionItem, globalItem, dictionariesItem];
 
     function refreshValues() {
-      sessionItem.currentValue = onOff(isSessionEnabled());
+      sessionItem.currentValue = sessionState();
       if (!global) return;
       globalItem.currentValue = onOff(global.enabled);
       dictionariesItem.currentValue = dictionaryLabel(global.dictionaries);
@@ -113,8 +116,9 @@ export function showSettingsPanel(
         return;
       }
       const enabled = value === "on";
-      // A worker can fail between the last frame and this action.
-      if (id === "session-enabled") commit(() => setSession(!isSessionEnabled())).catch(reportError);
+      // Re-read live intent: loading can be cancelled and a worker may have
+      // become ready (or failed) since the last frame.
+      if (id === "session-enabled") commit(() => setSession(sessionState() === "off")).catch(reportError);
       else if (id === "global-enabled" && global) commitGlobal({ kind: "enabled", enabled });
     }, () => {
       if (disposed) return;
@@ -128,7 +132,7 @@ export function showSettingsPanel(
       dispose = dispose;
 
       render(width: number) {
-        sessionItem.currentValue = onOff(isSessionEnabled());
+        sessionItem.currentValue = sessionState();
         return super.render(width);
       }
 

@@ -23,7 +23,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-for (const state of ["disposed before success", "disposed before failure", "still open"] as const) {
+for (const state of ["disposed before success", "disposed before failure", "still open", "startup loading"] as const) {
   test(`inline settings panel defers Esc during an action: ${state}`, async () => {
     initTheme("dark");
     const action = deferred<void>();
@@ -43,21 +43,27 @@ for (const state of ["disposed before success", "disposed before failure", "stil
         const savedDraft = draft;
         panel = await factory(
           { requestRender: () => renders++ } as unknown as Parameters<Factory>[0],
-          {} as Parameters<Factory>[1], getKeybindings() as Parameters<Factory>[2],
+          { fg: (_color: string, text: string) => text } as Parameters<Factory>[1], getKeybindings() as Parameters<Factory>[2],
           () => { closes++; draft = savedDraft; closed.resolve(); },
         );
         return closed.promise; // Pi doesn't settle custom() on session switch.
       },
     } as unknown as UI;
     /* oxlint-enable typescript/no-unsafe-type-assertion, typescript/no-unsafe-class-instance-assignment */
-    const open = showSettingsPanel(ui, () => false, undefined, () => { changes++; return action.promise; }, async () => undefined);
+    const loading = state === "startup loading";
+    const open = showSettingsPanel(ui, () => loading ? "loading" : "off", undefined, (enabled) => {
+      assert.equal(enabled, !loading, "toggling during startup loading cancels enablement");
+      changes++;
+      return action.promise;
+    }, async () => undefined);
     await Promise.resolve();
     assert.ok(panel?.handleInput && panel.dispose);
+    if (loading) assert.ok(panel.render(80).map(stripVTControlCharacters).some((line) => /Session spell checking\s+loading$/.test(line)));
     panel.handleInput(" ");
     panel.handleInput("\u001B");
     assert.equal(changes, 1);
     assert.equal(closes, 0, "Esc is deferred while the action is pending");
-    const disposed = state !== "still open";
+    const disposed = state === "disposed before success" || state === "disposed before failure";
     if (disposed) {
       panel.dispose();
       draft = "new session's draft";
@@ -151,7 +157,7 @@ test("committed settings and saved words are reported as successes with lock rel
   assert.ok(notices[3]?.message.includes(`could not release lock ${wordPath}.lock`));
 });
 
-test("an open settings panel reflects idle worker exit and can retry over a draft", { timeout: 20_000 }, async (t) => {
+test("an open settings panel reflects worker exit and editor takeover and retries safely", { timeout: 20_000 }, async (t) => {
   const agentDir = await mkdtemp(join(tmpdir(), "tyop-worker-panel-"));
   const previousDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = agentDir;
@@ -179,6 +185,7 @@ test("an open settings panel reflects idle worker exit and can retry over a draf
   const closed = deferred<void>();
   const panelReady = deferred<Awaited<ReturnType<Factory>>>();
   let enabled = deferred<void>();
+  const draftRefused = deferred<void>();
   let draft = "";
   let editorSwaps = 0;
   let redraws = 0;
@@ -191,6 +198,8 @@ test("an open settings panel reflects idle worker exit and can retry over a draf
   };
   /* oxlint-disable typescript/no-unsafe-type-assertion, typescript/no-unsafe-class-instance-assignment -- Headless Pi host implementing only the exercised members. */
   let editorFactory = (() => component) as unknown as EditorFactory;
+  const replacement = { ...component };
+  const replacementFactory = (() => replacement) as unknown as EditorFactory;
   const renderer = { requestRender: () => redraws++ } as unknown as Parameters<Factory>[0];
   const theme = { fg: (_color: string, text: string) => text } as Parameters<Factory>[1];
   const keys = getKeybindings() as Parameters<Factory>[2];
@@ -205,6 +214,7 @@ test("an open settings panel reflects idle worker exit and can retry over a draf
     notify(message: string, level: string) {
       notices.push({ message, level });
       if (message.startsWith("Spell underlines on")) enabled.resolve();
+      if (message.startsWith("Enable spell underlines before composing a draft")) draftRefused.resolve();
     },
     async custom(factory: Factory, options: Parameters<UI["custom"]>[1]) {
       assert.equal(options?.overlay, true);
@@ -248,8 +258,29 @@ test("an open settings panel reflects idle worker exit and can retry over a draf
   assert.equal(workers.size, 2);
   assert.equal(editorSwaps, 1);
   assert.equal(draft, "an unsent drafft");
+
+  ui.setEditorComponent(replacementFactory);
+  assert.match(sessionRow() ?? "", /\boff$/, "a retained checker cannot underline the replacement editor");
+  activePanel.handleInput(" ");
+  await draftRefused.promise;
+  await setImmediate();
+  assert.match(sessionRow() ?? "", /\boff$/);
+  assert.equal(ui.getEditorComponent(), replacementFactory);
+  assert.equal(editorSwaps, 2, "retry refuses to recreate the current editor over a draft");
+  assert.equal(draft, "an unsent drafft");
+
+  const replacementRender = replacement.render;
+  draft = "";
+  enabled = deferred<void>();
+  activePanel.handleInput(" ");
+  await enabled.promise;
+  await setImmediate();
+  assert.match(sessionRow() ?? "", /\bon$/);
+  assert.equal(editorSwaps, 3);
+  assert.notEqual(replacement.render, replacementRender, "retry wraps the current factory");
   activePanel.handleInput("\u001B");
   await open;
+  const beforeShutdown = warnings();
   await shutdown?.();
-  assert.equal(warnings().length, 1, "intentional shutdown is not a second failure");
+  assert.deepEqual(warnings(), beforeShutdown, "intentional shutdown is not a worker failure");
 });

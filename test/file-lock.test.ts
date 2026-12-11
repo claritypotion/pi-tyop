@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -29,4 +29,20 @@ test("lock cleanup returns a successful no-op result with a warning", async (t) 
   });
   assert.equal(outcome.result, "unchanged");
   assert.ok(outcome.lockReleaseWarning?.includes(`could not release lock ${path}.lock`));
+});
+
+test("a vanished lock warns about unexpected removal, not future timeouts", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "tyop-lock-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const path = join(dir, "vanished");
+  const outcome = await withFileLock(path, async () => {
+    await rmdir(`${path}.lock`);
+    return "saved";
+  });
+  assert.equal(outcome.result, "saved");
+  const warning = outcome.lockReleaseWarning;
+  assert.ok(warning);
+  assert.ok(warning.includes(`${path}.lock disappeared before release`));
+  assert.doesNotMatch(warning, /time out/);
 });
