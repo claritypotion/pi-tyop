@@ -1,7 +1,10 @@
 import { DynamicBorder, getSettingsListTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, SettingsList, Text, type SettingItem } from "@earendil-works/pi-tui";
-import { BUILTIN_DICTIONARY_IDS, dictionaryName, isBuiltinDictionaryId } from "./dictionary.ts";
+import { BUILTIN_DICTIONARY_IDS, dictionaryName } from "./dictionary.ts";
 import { dictionaryLabel, type TyopSettings, type TyopSettingsChange, type TyopSettingsUpdate } from "./settings.ts";
+
+/** A system dictionary to offer; `note` says where it is, or that it is missing. */
+export type DictionaryChoice = { id: string; note: string };
 
 function onOff(enabled: boolean): string {
   return enabled ? "on" : "off";
@@ -15,6 +18,7 @@ function toggle(id: string, label: string, enabled: boolean | undefined, descrip
 export function showSettingsPanel(
   ui: ExtensionContext["ui"], sessionState: () => "on" | "loading" | "off", globalSettings: TyopSettings | undefined,
   setSession: (enabled: boolean) => Promise<void>, updateGlobal: (change: TyopSettingsChange) => Promise<TyopSettingsUpdate | undefined>,
+  systemDictionaries: readonly DictionaryChoice[] = [],
 ): Promise<void> {
   // Inline dialogs restore draft text with setText(); an overlay avoids resetting
   // editor state if pi-vim opened the panel over a draft via its Ex bridge.
@@ -39,10 +43,18 @@ export function showSettingsPanel(
       values: ["off", "on"], description: "This session only.",
     };
     const globalItem = toggle("global-enabled", "Global spell checking", global?.enabled, "Default for new sessions.");
-    const packItems = new Map(BUILTIN_DICTIONARY_IDS.map((id) =>
-      [id, toggle(id, `${dictionaryName(id)} (${id})`, global?.dictionaries.includes(id))]));
-    function clearPackNotes() {
-      for (const item of packItems.values()) delete item.description;
+    const packNotes = new Map<string, string | undefined>(BUILTIN_DICTIONARY_IDS.map((id) => [id, undefined]));
+    for (const { id, note } of systemDictionaries) if (!packNotes.has(id)) packNotes.set(id, note);
+    const packItems = new Map([...packNotes.keys()].map((id) => {
+      const name = dictionaryName(id);
+      return [id, toggle(id, name === id ? id : `${name} (${id})`, global?.dictionaries.includes(id))];
+    }));
+    function resetPackNotes() {
+      for (const [id, item] of packItems) {
+        const note = packNotes.get(id);
+        if (note === undefined) delete item.description;
+        else item.description = note;
+      }
     }
     const dictionariesItem: SettingItem = {
       id: "dictionaries",
@@ -52,8 +64,10 @@ export function showSettingsPanel(
     };
     if (global) {
       dictionariesItem.submenu = (_value, back) => {
-        clearPackNotes();
-        return new SettingsList([...packItems.values()], packItems.size, submenuTheme, changeDictionary, () => back());
+        resetPackNotes();
+        const items = [...packItems.values()];
+        const search = { enableSearch: items.length > 10 };
+        return new SettingsList(items, Math.min(items.length, 10), submenuTheme, changeDictionary, () => back(), search);
       };
     }
     const items = [sessionItem, globalItem, dictionariesItem];
@@ -101,11 +115,11 @@ export function showSettingsPanel(
 
     function changeDictionary(id: string, value: string) {
       if (disposed) return;
-      if (pending || !global || !isBuiltinDictionaryId(id)) {
+      if (pending || !global || !packItems.has(id)) {
         refreshValues();
         return;
       }
-      clearPackNotes();
+      resetPackNotes();
       commitGlobal({ kind: "dictionary", id, enabled: value === "on" });
     }
 

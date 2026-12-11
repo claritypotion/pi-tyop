@@ -18,11 +18,14 @@ async function fixture(t: TestContext): Promise<{ root: string; path: string; fi
   return { root, path, file: new PersonalWordFile(path) };
 }
 
-test("normalizes only bounded English tokens with internal apostrophes", () => {
+test("normalizes only bounded single words with internal apostrophes", () => {
   assert.equal(normalizePersonalWord("PnPM"), "pnpm");
   assert.equal(normalizePersonalWord("I'd’ve"), "i'd've");
   assert.equal(normalizePersonalWord("A".repeat(128)), "a".repeat(128));
-  for (const input of ["A".repeat(129), "", "--session", "foo bar", "word\n", " word", "word ", "foo2", "re-use", "café", "K", "'foo", "foo’", "foo'’bar"]) {
+  assert.equal(normalizePersonalWord("Cafe\u0301"), "café");
+  assert.equal(normalizePersonalWord("ZÜRICH"), "zürich");
+  assert.equal(normalizePersonalWord("м’ясо"), "м'ясо");
+  for (const input of ["A".repeat(129), "", "--session", "foo bar", "word\n", " word", "word ", "foo2", "re-use", "'foo", "foo’", "foo'’bar"]) {
     assert.equal(normalizePersonalWord(input), undefined, JSON.stringify(input));
   }
 });

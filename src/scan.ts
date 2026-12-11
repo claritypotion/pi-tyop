@@ -1,4 +1,4 @@
-import { foldApostrophes, isEnglishWord } from "./word.ts";
+import { foldApostrophes, isEnglishWord, isWord } from "./word.ts";
 
 export const MAX_DRAFT_UNITS = 8192;
 /** What a scan reads: the draft cap plus one unit of lookahead, to tell whether the last token is cut off. */
@@ -38,7 +38,21 @@ function* proseBlocks(text: string): Iterable<Range> {
   if (open === undefined) yield { start, end: text.length };
 }
 
-function* proseWords(text: string): Iterable<Range & { word: string }> {
+// A token is checked only if it is a plain word. Words with non-ASCII letters
+// need a pack that uses each of them: `letters` is indexed by UTF-16 code unit.
+function lookupKey(word: string, letters: Uint8Array | undefined): string | undefined {
+  if (isEnglishWord(word)) return /[a-z][A-Z]/.test(word) ? undefined : word;
+  if (!letters || !isWord(word)) return undefined;
+  const composed = foldApostrophes(word.normalize("NFC"));
+  if (/\p{Ll}\p{Lu}/u.test(composed)) return undefined;
+  for (let i = 0; i < composed.length; i++) {
+    const unit = composed.charCodeAt(i);
+    if (unit > 0x7f && !letters[unit]) return undefined;
+  }
+  return composed;
+}
+
+function* proseWords(text: string, letters: Uint8Array | undefined): Iterable<Range & { word: string }> {
   // Match inline code (paired backtick runs of equal width) and URLs before
   // splitting punctuation. An unmatched backtick run is just punctuation.
   // For other tokens, slashes, @, ::, leading flags/sigils, dotted names,
@@ -50,12 +64,13 @@ function* proseWords(text: string): Iterable<Range & { word: string }> {
       if (backticks || chunk.startsWith(PASTE_MARKER_START) || /[\\/@]|::/.test(chunk) || /^(?:www\.|mailto:|--?[a-z0-9]|[#$])/i.test(chunk)) continue;
       for (const token of chunk.matchAll(/[\p{L}\p{M}\p{N}_]+(?:['’.][\p{L}\p{M}\p{N}_]+)*/gu)) {
         // Allow simple Markdown emphasis, without checking parts of identifiers
-        // or ASCII fragments of words in other alphabets.
+        // or fragments of words in alphabets no active pack covers.
         const emphasis = /^(_{1,2})([^_]+)\1$/.exec(token[0]);
-        const word = emphasis?.[2] ?? token[0];
-        if (!isEnglishWord(word) || /[a-z][A-Z]/.test(word)) continue;
+        const source = emphasis?.[2] ?? token[0];
+        const word = lookupKey(source, letters);
+        if (word === undefined) continue;
         const start = block.start + chunkMatch.index + token.index + (emphasis?.[1]?.length ?? 0);
-        yield { word, start, end: start + word.length };
+        yield { word, start, end: start + source.length };
       }
     }
   }
@@ -82,11 +97,14 @@ function scannableDraft(text: string): string {
   return trimPartialToken(draft, text[MAX_DRAFT_UNITS]);
 }
 
-/** Return half-open UTF-16 source ranges, including repeated misspellings. */
-export function scanMisspellings(text: string, correct: (word: string) => boolean): Range[] {
+/**
+ * Return half-open UTF-16 source ranges, including repeated misspellings.
+ * Without `letters`, only ASCII words are checked.
+ */
+export function scanMisspellings(text: string, correct: (word: string) => boolean, letters?: Uint8Array): Range[] {
   const ranges: Range[] = [];
   const checked = new Map<string, boolean>();
-  for (const { word, start, end } of proseWords(scannableDraft(text))) {
+  for (const { word, start, end } of proseWords(scannableDraft(text), letters)) {
     const key = foldApostrophes(word);
     let isCorrect = checked.get(key);
     if (isCorrect === undefined) {

@@ -65,7 +65,7 @@
       }
     },
     {
-      "files": ["src/text-file.ts", "src/file-lock.ts", "src/dictionary.ts", "src/hunspell-wasm.ts", "src/spell-worker-bootstrap.mjs"],
+      "files": ["src/text-file.ts", "src/file-lock.ts", "src/dictionary.ts", "src/system-dictionaries.ts", "src/hunspell-wasm.ts", "src/spell-worker-bootstrap.mjs"],
       "rules": {
         "eslint/no-restricted-imports": ["error", { "patterns": [
           { "group": ["@earendil-works/*", "@earendil-works/*/**"], "message": "Pi's API stays in extension.ts, pi-editor-host.ts and settings-panel.ts." }
@@ -73,7 +73,7 @@
       }
     },
     {
-      "files": ["src/word.ts", "src/scan.ts", "src/verdict-cache.ts", "src/paint.ts", "src/project-ranges.ts", "src/spell-render-state.ts", "src/settings.ts"],
+      "files": ["src/word.ts", "src/scan.ts", "src/verdict-cache.ts", "src/paint.ts", "src/project-ranges.ts", "src/spell-render-state.ts", "src/settings.ts", "src/dictionary-encoding.ts"],
       "rules": {
         "eslint/no-restricted-imports": ["error", { "patterns": [
           { "group": ["node:*", "node:*/**"], "message": "This module is pure logic: no Node or Pi APIs." },

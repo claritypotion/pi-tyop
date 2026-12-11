@@ -120,3 +120,12 @@ test("refuses symbolic links (including dangling links) and FIFOs", async (t) =>
   assert.ok((await lstat(path)).isFIFO());
   assert.deepEqual(await readdir(root), ["settings.json"]);
 });
+
+test("system dictionaries are saved after the bundled packs, by name", async (t) => {
+  const path = join(await fixture(t), "tyop.json");
+  await updateSettingsFile(path, { kind: "dictionary", id: "pl_PL", enabled: true });
+  await updateSettingsFile(path, { kind: "dictionary", id: "en-US", enabled: false });
+  const { settings } = await updateSettingsFile(path, { kind: "dictionary", id: "de_DE", enabled: true });
+  assert.deepEqual(settings.dictionaries, ["en-GB", "de_DE", "pl_PL"]);
+  assert.deepEqual(await readSettingsFile(path), settings);
+});

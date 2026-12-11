@@ -1,18 +1,19 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { BuiltinDictionaryId } from "./dictionary.ts";
+import { isBuiltinDictionaryId } from "./dictionary.ts";
 import { PersonalWordFile, type PersonalWordEdit } from "./personal-word-file.ts";
 import { PersonalWords } from "./personal-words.ts";
 import { createPiEditorHost } from "./pi-editor-host.ts";
 import { readSettingsFile, updateSettingsFile } from "./settings-file.ts";
-import { showSettingsPanel } from "./settings-panel.ts";
+import { showSettingsPanel, type DictionaryChoice } from "./settings-panel.ts";
 import { DEFAULT_TYOP_SETTINGS, dictionaryLabel } from "./settings.ts";
 import { SpellSession } from "./spell-session.ts";
 import { loadSpellWorker } from "./spell-worker-client.ts";
+import { findSystemDictionary, listSystemDictionaries } from "./system-dictionaries.ts";
 import { normalizePersonalWord } from "./word.ts";
 
 const USAGE = "Usage: /tyop [on|off] or /tyop add|remove WORD [--session]";
-const WORD_USAGE = "Usage: /tyop add|remove WORD [--session] (one English word)";
+const WORD_USAGE = "Usage: /tyop add|remove WORD [--session] (one word)";
 
 type Command =
   | { action: "on" | "off" | "settings" }
@@ -49,6 +50,18 @@ async function readGlobalSettings(ui: UI, path: string) {
   }
 }
 
+/** Installed system dictionaries, plus selected ones that have gone missing. */
+async function systemDictionaryChoices(selected: readonly string[]): Promise<DictionaryChoice[]> {
+  const installed = await listSystemDictionaries();
+  const listed = new Set(installed.map(({ id }) => id));
+  const others = selected.filter((id) => !isBuiltinDictionaryId(id) && !listed.has(id));
+  const found = await Promise.all(others.map((id) => findSystemDictionary(id)));
+  return [
+    ...installed.map(({ id, aff }) => ({ id, note: dirname(aff) })),
+    ...others.map((id, index) => ({ id, note: found[index] ? dirname(found[index].aff) : "Not installed. Turn off to remove it." })),
+  ];
+}
+
 async function editWord(session: SpellSession, editor: EditorHost, ui: UI, command: Extract<Command, { word: string }>) {
   const { action, word, temporary } = command;
   const label = temporary ? "session word list" : "personal word list";
@@ -67,7 +80,7 @@ async function editWord(session: SpellSession, editor: EditorHost, ui: UI, comma
 
 async function setActivation(
   session: SpellSession, editor: EditorHost, ui: UI, action: "on" | "off" | "sync-selection",
-  ids: readonly BuiltinDictionaryId[], announce = false,
+  ids: readonly string[], announce = false,
 ) {
   // Only a fresh enable can install the wrapper, synchronously before waiting
   // for a worker. Startup completion and settings swaps only verify ownership.
@@ -93,12 +106,15 @@ async function setActivation(
       break;
     case "on":
       if (!session.active) break;
-      if (result.wordListUnreadable) ui.notify("Could not read your personal English word list; keeping the last known list.", "warning");
+      if (result.wordListUnreadable) ui.notify("Could not read your personal word list; keeping the last known list.", "warning");
+      if (session.missingDictionaryIds.length) ui.notify(`Dictionary not installed, so not checked: ${session.missingDictionaryIds.join(", ")}`, "warning");
       editor.redraw();
       if (announce) ui.notify(`Spell underlines on (${dictionaryLabel(ids)})`, "info");
       break;
     case "dictionary-failed":
-      ui.notify("Could not load the bundled spell dictionary. Reinstall Tyop from a complete package and retry.", "error");
+      ui.notify(ids.every(isBuiltinDictionaryId)
+        ? "Could not load the bundled spell dictionary. Reinstall Tyop from a complete package and retry."
+        : `Could not load the selected dictionaries (${ids.join(", ")}). Check that they are installed, or change the selection in /tyop.`, "error");
       break;
     case "draft-present":
       editor.reset();
@@ -163,6 +179,8 @@ export function registerTyop(pi: ExtensionAPI, load: ConstructorParameters<typeo
     const saved = await readGlobalSettings(ui, globalPath);
     if (session.closed) return;
     if (saved) settings = saved;
+    const choices = await systemDictionaryChoices(settings.dictionaries);
+    if (session.closed) return;
     const effectiveState = () => editor.checkAttachment(ui) === "ready" ? session.activationState : "off";
     await showSettingsPanel(ui, effectiveState, saved, (enabled) => setSession(ui, enabled), async (change) => {
       if (session.closed) return undefined;
@@ -176,7 +194,7 @@ export function registerTyop(pi: ExtensionAPI, load: ConstructorParameters<typeo
         else await setActivation(session, editor, ui, "sync-selection", settings.dictionaries, true);
       }
       return result;
-    });
+    }, choices);
   }
 
   pi.registerCommand("tyop", {

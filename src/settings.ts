@@ -1,12 +1,12 @@
-import { BUILTIN_DICTIONARY_IDS, DEFAULT_DICTIONARY_IDS, dictionaryName, isBuiltinDictionaryId, type BuiltinDictionaryId } from "./dictionary.ts";
+import { BUILTIN_DICTIONARY_IDS, DEFAULT_DICTIONARY_IDS, dictionaryName, isBuiltinDictionaryId, isDictionaryId } from "./dictionary.ts";
 
 export type TyopSettings = {
   enabled: boolean;
-  dictionaries: readonly BuiltinDictionaryId[];
+  dictionaries: readonly string[];
 };
 export type TyopSettingsChange =
   | { kind: "enabled"; enabled: boolean }
-  | { kind: "dictionary"; id: BuiltinDictionaryId; enabled: boolean };
+  | { kind: "dictionary"; id: string; enabled: boolean };
 
 export type TyopSettingsUpdate = {
   settings: TyopSettings;
@@ -29,8 +29,8 @@ export function parseTyopSettings(value: unknown): TyopSettings {
   if (enabled !== undefined && typeof enabled !== "boolean") throw new Error("tyop.enabled must be true or false");
   if (dictionaries === undefined) return { ...defaults, enabled: enabled ?? defaults.enabled };
   const ids: unknown[] = Array.isArray(dictionaries) ? [...dictionaries] : [];
-  if (ids.length === 0 || !ids.every(isBuiltinDictionaryId) || new Set(ids).size !== ids.length) {
-    throw new Error("tyop.dictionaries must list en-US, en-GB, or both without duplicates");
+  if (ids.length === 0 || !ids.every(isDictionaryId) || new Set(ids).size !== ids.length) {
+    throw new Error("tyop.dictionaries must list dictionary names such as en-US, en-GB or de_DE, without duplicates");
   }
   return { enabled: enabled ?? defaults.enabled, dictionaries: ids };
 }
@@ -45,11 +45,18 @@ export function applySettingsChange(settings: TyopSettings, change: TyopSettings
   if (change.enabled) selected.add(change.id);
   else selected.delete(change.id);
   if (selected.size === 0) return { settings, status: "last-dictionary" };
-  const dictionaries = BUILTIN_DICTIONARY_IDS.filter((id) => selected.has(id));
+  const dictionaries = orderDictionaries(selected);
   return { settings: { ...settings, dictionaries }, status: "saved" };
 }
 
-export function dictionaryLabel(ids: readonly BuiltinDictionaryId[]): string {
-  if (ids.length > 1) return "US and British English";
-  return dictionaryName(ids[0] ?? "en-US");
+/** Bundled packs first, in their listed order, then system dictionaries by name. */
+function orderDictionaries(ids: Iterable<string>): string[] {
+  const selected = new Set(ids);
+  const builtin = BUILTIN_DICTIONARY_IDS.filter((id) => selected.delete(id));
+  return [...builtin, ...[...selected].toSorted()];
+}
+
+export function dictionaryLabel(ids: readonly string[]): string {
+  if (ids.length === 2 && ids.every(isBuiltinDictionaryId)) return "US and British English";
+  return ids.length > 3 ? `${ids.length} dictionaries` : ids.map(dictionaryName).join(", ");
 }

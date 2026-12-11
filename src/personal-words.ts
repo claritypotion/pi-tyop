@@ -4,7 +4,7 @@ import { normalizePersonalWord } from "./word.ts";
 
 export type PersonalSnapshot = { readonly words: readonly string[] };
 
-/** Session and saved allowlists, layered on top of both bundled English packs. */
+/** Session and saved allowlists, layered on top of the active dictionaries. */
 export class PersonalWords {
   readonly #file: Pick<PersonalWordFile, "read" | "edit">;
   readonly #session = new Set<string>();
@@ -28,7 +28,7 @@ export class PersonalWords {
 
   editSession(word: string, action: PersonalWordEdit): boolean {
     const normalized = normalizePersonalWord(word);
-    if (normalized === undefined) throw new TypeError("Expected a single English word");
+    if (normalized === undefined) throw new TypeError("Expected a single word");
     if (action === "add") {
       if (this.#session.has(normalized)) return false;
       this.#session.add(normalized);

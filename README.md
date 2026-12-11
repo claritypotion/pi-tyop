@@ -1,6 +1,6 @@
 # Tyop
 
-Offline US and British English spell checking for the [Pi prompt editor](https://pi.dev/). Misspellings get a red wavy underline. Hunspell WASM and the dictionaries are bundled.
+Offline spell checking for the [Pi prompt editor](https://pi.dev/). Misspellings get a red wavy underline. Hunspell WASM and US and British English dictionaries are bundled; [other languages](docs/dictionaries.md#other-languages) use the Hunspell dictionaries installed on your machine.
 
 ## Install
 

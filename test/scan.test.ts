@@ -122,3 +122,14 @@ test("lookahead trimming and the misspelling cap cannot preserve boundary tokens
   assert.equal(retainRanges(capped, `new ${capped}`, scanAll(capped)).length, 0);
   assert.equal(retainRanges(capped, `${capped}new`, scanAll(capped)).length, MAX_RANGES);
 });
+
+test("checks non-ASCII words only when every letter belongs to an active pack", () => {
+  const letters = new Uint8Array(0x10000);
+  for (const letter of "äöüßé") letters[letter.charCodeAt(0)] = 1;
+  const draft = "Größe _Cafe\u0301_ l’été ÄnderungsAntrag naïve Привет größe2";
+  assert.deepEqual(words(draft), []);
+  const checked: string[] = [];
+  const ranges = scanMisspellings(draft, (word) => { checked.push(word); return false; }, letters);
+  assert.deepEqual(checked, ["Größe", "Café", "l'été"]);
+  assert.deepEqual(ranges.map(({ start, end }) => draft.slice(start, end)), ["Größe", "Cafe\u0301", "l’été"]);
+});
