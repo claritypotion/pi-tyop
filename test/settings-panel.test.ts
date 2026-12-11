@@ -285,7 +285,7 @@ test("an open settings panel reflects worker exit and editor takeover and retrie
   assert.deepEqual(warnings(), beforeShutdown, "intentional shutdown is not a worker failure");
 });
 
-test("the dictionary list offers system dictionaries after the bundled packs", async () => {
+test("the dictionary list offers system dictionaries by name after the bundled packs", async () => {
   initTheme("dark");
   const closed = deferred<void>();
   let panel: Awaited<ReturnType<Factory>> | undefined;
@@ -309,7 +309,7 @@ test("the dictionary list offers system dictionaries after the bundled packs", a
     changes.push(change);
     if (change.kind === "dictionary") settings = { ...settings, dictionaries: [...settings.dictionaries, change.id] };
     return { settings, status: "saved" };
-  }, [{ id: "de_DE", note: "/usr/share/hunspell" }, { id: "nb_NO_extra1", note: "~/dicts" }, { id: "xx_GONE", note: "Not installed. Turn off to remove it." }]);
+  }, [{ id: "xx_GONE", note: "Not installed. Turn off to remove it." }, { id: "nb_NO_extra1", note: "~/dicts" }, { id: "de_DE", note: "/usr/share/hunspell" }]);
   await Promise.resolve();
   const shown = panel;
   assert.ok(typeof shown?.handleInput === "function");

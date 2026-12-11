@@ -127,7 +127,10 @@ async function setActivation(
       if (result.wordListUnreadable) ui.notify("Could not read your personal word list; keeping the last known list.", "warning");
       reportSkippedDictionaries(session, ui);
       editor.redraw();
-      if (announce) ui.notify(`Spell underlines on (${dictionaryLabel(ids)})`, "info");
+      if (announce) {
+        const skipped = new Set(session.skippedDictionaries.map(({ id }) => id));
+        ui.notify(`Spell underlines on (${dictionaryLabel(ids.filter((id) => !skipped.has(id)))})`, "info");
+      }
       break;
     case "dictionary-failed":
       ui.notify(ids.every(isBuiltinDictionaryId)

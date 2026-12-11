@@ -304,9 +304,9 @@ test("a background load failure reports the dictionary error without publishing 
   assert.match(app.notices[0] ?? "", /Could not load the bundled spell dictionary/);
 });
 
-test("a skipped dictionary is reported once per session while the others stay on", options, async (t) => {
+test("a skipped dictionary is reported once per session and left out of the on notice", options, async (t) => {
   const app = await fixture(t);
-  const skipped = [{ id: "de_DE", reason: "Not installed" }];
+  const skipped = [{ id: "en-GB", reason: "Not installed" }];
   await app.startLoading();
   app.ready("first", skipped);
   await app.notified;
@@ -315,9 +315,9 @@ test("a skipped dictionary is reported once per session while the others stay on
   app.ready("replacement", skipped);
   await on;
   assert.deepEqual(app.notices, [
-    "Could not load de_DE (Not installed). Other dictionaries are still checked.",
+    "Could not load en-GB (Not installed). Other dictionaries are still checked.",
     "Spell underlines off",
-    "Spell underlines on (US and British English)",
+    "Spell underlines on (US English)",
   ]);
 });
 

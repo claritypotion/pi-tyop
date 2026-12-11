@@ -61,7 +61,8 @@ export function showSettingsPanel(
     };
     const globalItem = toggle("global-enabled", "Global spell checking", global?.enabled, "Default for new sessions.");
     const packNotes = new Map<string, string | undefined>(BUILTIN_DICTIONARY_IDS.map((id) => [id, undefined]));
-    for (const { id, note } of systemDictionaries) if (!packNotes.has(id)) packNotes.set(id, note);
+    const byName = systemDictionaries.toSorted((a, b) => dictionaryName(a.id).localeCompare(dictionaryName(b.id)));
+    for (const { id, note } of byName) if (!packNotes.has(id)) packNotes.set(id, note);
     const packItems = new Map([...packNotes.keys()].map((id) => [id, toggle(id, packLabel(id), global?.dictionaries.includes(id))]));
     function resetPackNotes() {
       for (const [id, item] of packItems) {
