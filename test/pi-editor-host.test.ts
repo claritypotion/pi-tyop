@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { CustomEditor, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createPiEditorHost } from "../src/pi-editor-host.ts";
 import type { Range } from "../src/scan.ts";
 
 const color = "\x1b[31m";
 const underline = "\x1b[4:3m";
+const plain = (text: string) => text;
 type UI = ExtensionContext["ui"];
 type Factory = NonNullable<ReturnType<UI["getEditorComponent"]>>;
 
@@ -19,7 +20,7 @@ function fixture() {
   let addGutter = false;
   let onLayoutRead: (() => void) | undefined;
   let complete: ((ranges: readonly Range[]) => void) | undefined;
-  const host = createPiEditorHost({ active: true, checkerVersion: 0, checker: () => {
+  const host = createPiEditorHost({ active: true, checkerVersion: 0, suggester: undefined, checker: () => {
     scans++;
     assert.equal(complete, undefined);
     return new Promise((resolve) => { complete = resolve; });
@@ -175,4 +176,142 @@ test("a layout getter that replaces the editor cannot submit a stale scan", () =
   assert.equal(app.host.checkAttachment(app.ui), "editor-replaced");
   assert.equal(app.editor.getText(), "chekc");
   app.host.close();
+});
+
+test("a fix is written in a real Pi editor: in place, cycling on repeat, and undone by Pi's undo", async () => {
+  type Args = ConstructorParameters<typeof CustomEditor>;
+  const theme: Args[1] = {
+    borderColor: plain,
+    selectList: { selectedPrefix: plain, selectedText: plain, description: plain, scrollInfo: plain, noMatch: plain },
+  };
+  const tui = { terminal: { rows: 30 }, requestRender() {} };
+  const keys = { matches: () => false };
+  /* oxlint-disable typescript/no-unsafe-type-assertion -- Narrow headless fixtures for Pi's nominal classes. */
+  const editor = new CustomEditor(tui as Args[0], theme, keys as unknown as Args[2], { paddingX: 0 });
+  let factory: Factory | undefined = () => editor;
+  const notices: string[] = [];
+  const fileCompletions: string[] = [];
+  const ui = {
+    getEditorText: () => editor.getText(),
+    getEditorComponent: () => factory,
+    setEditorComponent(next: Factory | undefined) {
+      factory = next;
+      next?.(tui as Parameters<Factory>[0], theme, keys as unknown as Parameters<Factory>[2]);
+    },
+    notify(message: string) { notices.push(message); },
+  } as unknown as UI;
+  let completions: { items: { value: string; label: string }[]; prefix: string } | null = null;
+  editor.setAutocompleteProvider({
+    getSuggestions: async (lines) => { fileCompletions.push(lines.join("\n")); return completions; },
+    applyCompletion: (lines, cursorLine, cursorCol) => ({ lines, cursorLine, cursorCol }),
+  });
+  /* oxlint-enable typescript/no-unsafe-type-assertion */
+  const suggestions: Record<string, string[]> = { chekc: ["check", "cheek"], xqzvk: [] };
+  const host = createPiEditorHost({
+    active: true, checkerVersion: 0, checker: async () => [],
+    async suggester(sample, offset) {
+      for (const match of sample.matchAll(/[a-z]+/g)) {
+        const words = suggestions[match[0]];
+        if (words && match.index <= offset && offset <= match.index + match[0].length) {
+          return { start: match.index, end: match.index + match[0].length, words };
+        }
+      }
+      return undefined;
+    },
+  });
+  assert.equal(host.attach(ui), "ready");
+  const fix = () => host.fix(ui);
+
+  editor.setText("Please chekc");
+  const border = () => editor.render(40)[0] ?? "";
+  assert.equal(border(), "─".repeat(40));
+  await fix();
+  assert.equal(editor.getText(), "Please chekc", "the first request only lists the suggestions");
+  assert.equal(border(), `── \x1b[39mcheck  cheek ${"─".repeat(24)}`);
+  await fix();
+  assert.equal(editor.getText(), "Please check");
+  assert.equal(border(), `── \x1b[39m\x1b[7mcheck\x1b[27m  cheek ${"─".repeat(24)}`);
+  assert.deepEqual(editor.getCursor(), { line: 0, col: 12 });
+  assert.equal(editor.isShowingAutocomplete(), false);
+  await fix();
+  assert.equal(editor.getText(), "Please cheek");
+  await fix();
+  assert.equal(editor.getText(), "Please chekc");
+  editor.handleInput("\x1f"); // ctrl+-: Pi's undo
+  assert.equal(editor.getText(), "Please cheek");
+  editor.handleInput("\x1f");
+  editor.handleInput("\x1f");
+  assert.equal(editor.getText(), "Please chekc");
+  editor.handleInput(" ");
+  assert.equal(border(), "─".repeat(40), "typing on takes the list away");
+
+  editor.setText("Please check xqzvk");
+  await fix();
+  assert.deepEqual(notices, ["No spelling suggestions for xqzvk"]);
+  editor.setText("Please check");
+  await fix();
+  assert.equal(editor.getText(), "Please check", "an accepted word is left alone");
+  assert.equal(border(), "─".repeat(40));
+  assert.deepEqual(fileCompletions, [], "a fix does not go through Pi's completion");
+  editor.handleInput("\t");
+  await setImmediate();
+  assert.deepEqual(fileCompletions, ["Please check"], "Tab is Pi's");
+
+  // An open completion list belongs to the text as it is: no fix is listed or written under it.
+  editor.setText("Please chekc");
+  completions = { items: [{ value: "checkout", label: "checkout" }, { value: "checks", label: "checks" }], prefix: "chekc" };
+  editor.handleInput("\t");
+  await setImmediate();
+  assert.equal(editor.isShowingAutocomplete(), true);
+  await fix();
+  assert.equal(border(), "─".repeat(40), "nothing is listed");
+  await fix();
+  assert.equal(editor.getText(), "Please chekc", "and nothing is written");
+  editor.handleInput("\x1b");
+  completions = null;
+  assert.equal(editor.isShowingAutocomplete(), false);
+
+  // A fix is an edit like typing: it tells Pi about the new text and ends a run of yanks.
+  const changes: string[] = [];
+  editor.onChange = (text) => changes.push(text);
+  editor.setText("gone Please chekc");
+  editor.handleInput("\x01"); // ctrl+a
+  editor.handleInput("\x1bd"); // alt+d: kill "gone"
+  editor.handleInput("\x05"); // ctrl+e
+  editor.handleInput("\x17"); // ctrl+w: kill "chekc"
+  editor.handleInput("\x19"); // ctrl+y: yank it back
+  await fix();
+  await fix();
+  assert.equal(editor.getText(), " Please check");
+  assert.equal(changes.at(-1), " Please check");
+  editor.handleInput("\x1by"); // alt+y: yank-pop only follows a yank
+  assert.equal(editor.getText(), " Please check");
+
+  // A fix in a recalled history entry ends the recall, as typing would: Down must not load the old draft over it.
+  editor.setText("");
+  editor.addToHistory("Recall chekc");
+  editor.handleInput("\x1b[A");
+  assert.equal(editor.getText(), "Recall chekc");
+  editor.handleInput("\x05"); // ctrl+e: to the end of the line
+  await fix();
+  await fix();
+  assert.equal(editor.getText(), "Recall check");
+  editor.handleInput("\x1b[B");
+  editor.handleInput("\x1b[A");
+  assert.equal(editor.getText(), "Recall check");
+
+  // A modal editor outside Insert mode, as pi-vim in Normal mode, keeps its cursor on a character.
+  Object.assign(editor, { getMode: () => "normal" });
+  editor.setText("Kindly chekc");
+  await fix();
+  await fix();
+  assert.equal(editor.getText(), "Kindly check");
+  assert.deepEqual(editor.getCursor(), { line: 0, col: 11 });
+
+  // An editor without the members a write needs is left alone, and says so.
+  Object.assign(editor, { pushUndoSnapshot: undefined });
+  await fix();
+  assert.equal(editor.getText(), "Kindly check");
+  assert.equal(notices.at(-1), "This Pi editor does not expose a compatible draft for spelling suggestions.");
+  host.close();
 });

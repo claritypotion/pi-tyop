@@ -198,3 +198,72 @@ test("abort retires a loading worker and dispose rejects outstanding scans", asy
 test("worker load failures settle without an orphaned worker", async () => {
   await assert.rejects(loadSpellWorker(["en-US", "en-US"]), /dictionary load failed/);
 });
+
+test("a suggestion request overlaps a scan, keeps its own deadline and holds the worker until both settle", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const worker = new ManualWorker();
+  const loading = connectSpellWorker(worker, ["en-US"]);
+  worker.reply({ type: "ready" });
+  const dictionary = await loading;
+  let failures = 0;
+  dictionary.onFailure(() => failures++);
+
+  const scanning = dictionary.scan("chekc", noWords);
+  const suggesting = dictionary.suggest("chekc", 5, noWords);
+  await assert.rejects(dictionary.suggest("chekc", 0, noWords), /not available/);
+  assert.deepEqual(worker.sent.slice(1), [
+    { type: "scan", sample: "chekc", personal: noWords },
+    { type: "suggest", sample: "chekc", offset: 5, personal: undefined },
+  ]);
+  const suggestion = { start: 0, end: 5, words: ["check"] };
+  worker.reply({ type: "suggested", suggestion });
+  assert.deepEqual(await suggesting, suggestion);
+  assert.equal(worker.referenced, true, "the scan is still outstanding");
+  const result = { ranges: [{ start: 0, end: 5 }], dictionaryChecks: 1 };
+  worker.reply({ type: "scanned", result });
+  assert.deepEqual(await scanning, result);
+  assert.equal(worker.referenced, false);
+
+  // The other order: the scan settles first.
+  const scanFirst = dictionary.scan("chekc", noWords);
+  const suggestLast = dictionary.suggest("chekc", 5, noWords);
+  worker.reply({ type: "scanned", result });
+  assert.deepEqual(await scanFirst, result);
+  assert.equal(worker.referenced, true, "the suggestion is still outstanding");
+  worker.reply({ type: "suggested", suggestion });
+  assert.deepEqual(await suggestLast, suggestion);
+  assert.equal(worker.referenced, false);
+
+  const none = dictionary.suggest("check", 5, noWords);
+  assert.equal(worker.referenced, true);
+  worker.reply({ type: "suggested", suggestion: undefined });
+  assert.equal(await none, undefined);
+  assert.equal(worker.referenced, false);
+  const refused = assert.rejects(dictionary.suggest("chekc", 5, noWords), /suggestion failed/);
+  worker.reply({ type: "suggest-failed" });
+  await refused;
+  t.mock.timers.tick(60_000);
+  assert.equal(failures, 0, "an idle worker must not retain a suggestion deadline");
+
+  const hung = assert.rejects(dictionary.suggest("chekc", 5, noWords), /suggestion timed out/);
+  t.mock.timers.tick(3000);
+  await hung;
+  assert.equal(failures, 1);
+  assert.equal(worker.terminations, 1);
+  await assert.rejects(dictionary.suggest("chekc", 5, noWords), /not available/);
+});
+
+test("real WASM worker suggests for the misspelling at an offset, merging dialects and honouring personal words", async (t) => {
+  const both = await loadSpellWorker(["en-US", "en-GB"]);
+  t.after(() => both.dispose());
+  const sample = "The colur of `chekc` is definately";
+  const colur = await both.suggest(sample, 6, noWords);
+  assert.deepEqual({ start: colur?.start, end: colur?.end }, { start: 4, end: 9 });
+  assert.deepEqual(colur?.words.slice(0, 2), ["color", "colour"]);
+  assert.ok(colur.words.length <= 5);
+  assert.equal(await both.suggest(sample, 2, noWords), undefined, "an accepted word");
+  assert.equal(await both.suggest(sample, 16, noWords), undefined, "inline code is not checked");
+  assert.equal((await both.suggest(sample, sample.length, noWords))?.words[0], "definitely");
+  assert.equal(await both.suggest(sample, 6, { words: ["colur"] }), undefined);
+  assert.deepEqual((await both.scan(sample, noWords)).ranges, [{ start: 4, end: 9 }, { start: 24, end: 34 }]);
+});

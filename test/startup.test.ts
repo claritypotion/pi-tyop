@@ -65,13 +65,14 @@ async function fixture(t: TestContext, initialDraft = "") {
       if (event === "session_shutdown") shutdown = handler as typeof shutdown;
     },
     registerCommand(_name: string, entry: { handler: Command }) { command = entry.handler; },
+    registerShortcut() {},
   } as unknown as ExtensionAPI;
   const context = { ui, mode: "tui", hasUI: true } as Parameters<Command>[1];
   /* oxlint-enable typescript/no-unsafe-type-assertion, typescript/no-unsafe-class-instance-assignment */
   const previousDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = agentDir;
   try {
-    registerTyop(pi, (_ids, signal) => {
+    await registerTyop(pi, (_ids, signal) => {
       const pending = loads[loadSignals.length];
       loadSignals.push(signal);
       assert.ok(pending, "unexpected extra load");
@@ -102,7 +103,7 @@ async function fixture(t: TestContext, initialDraft = "") {
     ready(which: "first" | "replacement" = "first", skipped: AsyncDictionary["skipped"] = []) {
       const pending = which === "first" ? first : replacement;
       pending.worker.resolve({
-        ids: ["en-US", "en-GB"], skipped, scan: async () => ({ ranges: [], dictionaryChecks: 0 }),
+        ids: ["en-US", "en-GB"], skipped, scan: async () => ({ ranges: [], dictionaryChecks: 0 }), suggest: async () => undefined,
         failed: false, onFailure() { publications++; }, dispose: () => pending.disposed.resolve(),
       });
     },
@@ -341,3 +342,27 @@ for (const stop of ["off", "new", "reload", "quit"] as const) {
     assert.deepEqual(app.notices, stop === "off" ? ["Spell underlines off"] : []);
   });
 }
+
+test("the suggestion key comes from tyop.json when the extension loads", async (t) => {
+  const agentDir = await mkdtemp(join(tmpdir(), "tyop-key-"));
+  t.after(() => rm(agentDir, { recursive: true, force: true }));
+  const previousDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  t.after(() => {
+    if (previousDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousDir;
+  });
+  async function registered(file: string | undefined) {
+    const keys: string[] = [];
+    if (file === undefined) await rm(join(agentDir, "tyop.json"), { force: true });
+    else await writeFile(join(agentDir, "tyop.json"), file);
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only the registration calls matter here.
+    await registerTyop({ on() {}, registerCommand() {}, registerShortcut(key: string) { keys.push(key); } } as unknown as ExtensionAPI,
+      () => assert.fail("no dictionary load is expected"));
+    return keys;
+  }
+  assert.deepEqual(await registered(undefined), ["ctrl+."]);
+  assert.deepEqual(await registered('{"suggestionKey":"alt+c"}'), ["alt+c"]);
+  assert.deepEqual(await registered('{"suggestionKey":"off"}'), []);
+  assert.deepEqual(await registered("not json"), ["ctrl+."], "an unreadable file falls back to the default key");
+});

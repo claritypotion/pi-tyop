@@ -118,6 +118,19 @@ export function scanMisspellings(text: string, correct: (word: string) => boolea
   return ranges;
 }
 
+/** The misspelling that contains `offset` or ends there, with the spelling that was looked up. */
+export function misspellingAt(
+  text: string, offset: number, correct: (word: string) => boolean, letters: Uint8Array | undefined,
+): (Range & { word: string }) | undefined {
+  for (const { word, start, end } of proseWords(scannableDraft(text), letters)) {
+    if (start > offset) break;
+    if (offset > end) continue;
+    const key = foldApostrophes(word);
+    return correct(key) ? undefined : { word: key, start, end };
+  }
+  return undefined;
+}
+
 const space = (unit: string) => /\s/.test(unit);
 
 /** Only retain token runs whose scanner context can be proved unchanged. */

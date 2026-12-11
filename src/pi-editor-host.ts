@@ -1,16 +1,37 @@
 import { CustomEditor, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { installUnderline } from "./editor.ts";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import { installUnderline, isTyping } from "./editor.ts";
+import { paintBorderList } from "./paint.ts";
+import { createSpellFixes } from "./spell-fix.ts";
 import { createLatestScan } from "./spell-render-state.ts";
 import type { SpellSession } from "./spell-session.ts";
 
 type UI = ExtensionContext["ui"];
 type EditorFactory = NonNullable<ReturnType<UI["getEditorComponent"]>>;
+type Editor = ReturnType<EditorFactory>;
+/** What a fix reads from the editor. Pi's own editor has the first three and pi-vim adds `getMode`; other components may have none. */
+type Draft = { getLines(): string[]; getCursor(): { line: number; col: number }; isShowingAutocomplete(): boolean; getMode(): string };
+
+/**
+ * Pi 1.8 has no public call that replaces a range of the draft, and `setText` would drop collapsed
+ * pastes and the cursor. These are the members Pi's editor uses for its own programmatic insert
+ * (`insertTextAtCursor`); all but `onChange` are private.
+ */
+type DraftWriter = {
+  state: { lines: string[]; cursorLine: number; cursorCol: number };
+  pushUndoSnapshot(): void;
+  setCursorCol(col: number): void;
+  lastAction: unknown;
+  exitHistoryBrowsing(): void;
+  onChange(text: string): void;
+};
 
 /** Own the factory wrapper and the render patch on its current editor instance. */
-export function createPiEditorHost(session: Pick<SpellSession, "active" | "checker" | "checkerVersion">) {
+export function createPiEditorHost(session: Pick<SpellSession, "active" | "checker" | "checkerVersion" | "suggester">) {
   const scheduler = createLatestScan(); // Keep the physical scan slot across editor replacements.
+  const fixes = createSpellFixes();
   let factory: EditorFactory | undefined;
-  let instance: { published: EditorFactory | undefined } | undefined;
+  let instance: { published: EditorFactory | undefined; editor?: Editor } | undefined;
   let attachment: ReturnType<typeof installUnderline>;
   let requestRender: (() => void) | undefined;
   let closed = false;
@@ -74,13 +95,20 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
             requestRender: redraw,
             stillCurrent,
             scheduler,
+            border(row, lines, cursor) {
+              const list = fixes.list(lines, cursor);
+              return list ? paintBorderList(row, list.words.map((text) => ({ text, width: visibleWidth(text) })), list.selected) : row;
+            },
             onDiagnostic(issue) {
               if (!session.active) return;
               if (issue === "unsupported-host") ui.notify("Tyop could not read this Pi editor's layout; leaving the draft unmodified.", "warning");
               if (issue === "scanner-failure") ui.notify("Tyop could not check this draft; leaving it unmodified.", "warning");
             },
           });
-          if (attachment) requestRender = redraw;
+          if (attachment) {
+            requestRender = redraw;
+            owner.editor = base;
+          }
           return base;
         };
         factory = wrapper;
@@ -92,6 +120,53 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
       }
     },
     checkAttachment,
+    /** List the suggestions for the misspelling at the cursor; on a repeat, write the next one. Does nothing anywhere else. */
+    async fix(ui: UI): Promise<void> {
+      const owner = instance;
+      const suggest = session.suggester;
+      const editor: (Editor & Partial<Draft & DraftWriter>) | undefined = owner?.editor;
+      if (!editor || !suggest || checkAttachment(ui) !== "ready") return;
+      const { getLines, getCursor, isShowingAutocomplete, getMode, state, pushUndoSnapshot, setCursorCol, exitHistoryBrowsing } = editor;
+      if (typeof getLines !== "function" || typeof getCursor !== "function" || typeof isShowingAutocomplete !== "function"
+        || !state || !Array.isArray(state.lines) || typeof pushUndoSnapshot !== "function" || typeof setCursorCol !== "function"
+        || typeof exitHistoryBrowsing !== "function") {
+        ui.notify("This Pi editor does not expose a compatible draft for spelling suggestions.", "warning");
+        return;
+      }
+      // An open completion list belongs to the text as it is now: list and write nothing under it.
+      if (isShowingAutocomplete.call(editor)) return;
+      let found: Awaited<ReturnType<typeof fixes.find>>;
+      try {
+        found = await fixes.find(getLines.call(editor), getCursor.call(editor), suggest);
+      } catch {
+        return; // A busy or stopped checker has nothing to offer.
+      }
+      if (!found || closed || instance !== owner || checkAttachment(ui) !== "ready") return;
+      if (found === "listed") {
+        requestRender?.();
+        return;
+      }
+      if ("unknown" in found) {
+        ui.notify(`No spelling suggestions for ${found.unknown}`, "info");
+        return;
+      }
+      // Other work ran during the await above: a completion list may have opened. `write` checks the draft and cursor.
+      if (isShowingAutocomplete.call(editor)) return;
+      // pi-vim's Normal mode keeps the cursor on a character, never after the last one.
+      const onWord = !isTyping(typeof getMode === "function" ? getMode.call(editor) : undefined);
+      const next = fixes.write(found, getLines.call(editor), getCursor.call(editor), onWord);
+      if (!next) return;
+      // The steps of Pi 1.8's own insert: one undo step, then the edit. Like typing, it ends history
+      // recall; otherwise the next Up or Down would load another entry over the fixed draft.
+      pushUndoSnapshot.call(editor);
+      editor.lastAction = null;
+      exitHistoryBrowsing.call(editor);
+      state.lines = next.lines;
+      state.cursorLine = next.cursor.line;
+      setCursorCol.call(editor, next.cursor.col);
+      editor.onChange?.(editor.getText());
+      requestRender?.();
+    },
     redraw() {
       requestRender?.();
     },

@@ -55,7 +55,7 @@ for (const state of ["disposed before success", "disposed before failure", "stil
       assert.equal(enabled, !loading, "toggling during startup loading cancels enablement");
       changes++;
       return action.promise;
-    }, async () => undefined);
+    }, async () => undefined, [], "ctrl+.");
     await Promise.resolve();
     assert.ok(panel?.handleInput && panel.dispose);
     if (loading) assert.ok(panel.render(80).map(stripVTControlCharacters).some((line) => /Session spell checking\s+loading$/.test(line)));
@@ -123,9 +123,10 @@ test("committed settings and saved words are reported as successes with lock rel
       return closed.promise;
     },
   } as unknown as UI;
-  tyopExtension({
+  await tyopExtension({
     on() {},
     registerCommand(_name: string, { handler }: { handler: CommandHandler }) { command = handler; },
+    registerShortcut() {},
   } as unknown as ExtensionAPI);
   const context = { ui, mode: "tui", hasUI: true } as Parameters<CommandHandler>[1];
   /* oxlint-enable typescript/no-unsafe-type-assertion, typescript/no-unsafe-class-instance-assignment */
@@ -144,7 +145,7 @@ test("committed settings and saved words are reported as successes with lock rel
   await settingsSettled.promise;
   assert.match(row("Global spell checking"), /\bon$/);
   assert.match(row("Dictionaries"), /US English/);
-  assert.deepEqual(await readSettingsFile(settingsPath), { enabled: true, dictionaries: ["en-US"] });
+  assert.deepEqual(await readSettingsFile(settingsPath), { enabled: true, dictionaries: ["en-US"], suggestionKey: "ctrl+." });
   panel.handleInput("\u001B");
   await open;
 
@@ -222,8 +223,9 @@ test("an open settings panel reflects worker exit and editor takeover and retrie
       return closed.promise;
     },
   } as unknown as UI;
-  tyopExtension({
+  await tyopExtension({
     on(event: string, handler: () => Promise<void>) { if (event === "session_shutdown") shutdown = handler; },
+    registerShortcut() {},
     registerCommand(name: string, { handler }: { handler: CommandHandler }) {
       assert.equal(name, "tyop");
       command = handler;
@@ -285,7 +287,7 @@ test("an open settings panel reflects worker exit and editor takeover and retrie
   assert.deepEqual(warnings(), beforeShutdown, "intentional shutdown is not a worker failure");
 });
 
-test("the dictionary list offers system dictionaries by name after the bundled packs", async () => {
+test("the dictionary list offers system dictionaries by name after the bundled packs; the key row cycles keys", async () => {
   initTheme("dark");
   const closed = deferred<void>();
   let panel: Awaited<ReturnType<Factory>> | undefined;
@@ -304,12 +306,13 @@ test("the dictionary list offers system dictionaries by name after the bundled p
     },
   } as unknown as UI;
   /* oxlint-enable typescript/no-unsafe-type-assertion, typescript/no-unsafe-class-instance-assignment */
-  let settings = { enabled: false, dictionaries: ["en-US", "xx_GONE"] };
+  let settings = { enabled: false, dictionaries: ["en-US", "xx_GONE"], suggestionKey: "ctrl+." };
   const open = showSettingsPanel(ui, () => "off", settings, async () => {}, async (change) => {
     changes.push(change);
     if (change.kind === "dictionary") settings = { ...settings, dictionaries: [...settings.dictionaries, change.id] };
+    if (change.kind === "suggestion-key") settings = { ...settings, suggestionKey: change.key };
     return { settings, status: "saved" };
-  }, [{ id: "xx_GONE", note: "Not installed. Turn off to remove it." }, { id: "nb_NO_extra1", note: "~/dicts" }, { id: "de_DE", note: "/usr/share/hunspell" }]);
+  }, [{ id: "xx_GONE", note: "Not installed. Turn off to remove it." }, { id: "nb_NO_extra1", note: "~/dicts" }, { id: "de_DE", note: "/usr/share/hunspell" }], "ctrl+.");
   await Promise.resolve();
   const shown = panel;
   assert.ok(typeof shown?.handleInput === "function");
@@ -331,6 +334,22 @@ test("the dictionary list offers system dictionaries by name after the bundled p
   assert.ok(rows().some((line) => /German \(Germany\) \(de_DE\)\s+on$/.test(line)));
   shown.handleInput("\u001B");
   assert.ok(rows().includes("Tyop settings"));
+
+  const keyRow = () => rows().find((line) => line.includes("Suggestion key")) ?? "";
+  assert.match(keyRow(), /ctrl\+\.$/);
+  shown.handleInput("\u001B[B");
+  assert.ok(rows().some((line) => line.endsWith("Kitty keyboard protocol.")), "the key in use needs no reload");
+  shown.handleInput(" ");
+  await setImmediate();
+  assert.deepEqual(changes.at(-1), { kind: "suggestion-key", key: "alt+." });
+  assert.match(keyRow(), /alt\+\.$/);
+  assert.ok(rows().some((line) => line.endsWith("Run /reload to apply.")));
+  for (const key of ["ctrl+q", "off", "ctrl+."]) {
+    shown.handleInput(" ");
+    // eslint-disable-next-line no-await-in-loop -- Each press is saved before the next.
+    await setImmediate();
+    assert.deepEqual(changes.at(-1), { kind: "suggestion-key", key });
+  }
   shown.handleInput("\u001B");
   await open;
 });

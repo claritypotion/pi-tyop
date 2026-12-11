@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { DEFAULT_DICTIONARY_IDS } from "../src/dictionary.ts";
 import { DictionarySet } from "../src/dictionary-set.ts";
 import { PersonalWords } from "../src/personal-words.ts";
-import { scanMisspellings } from "../src/scan.ts";
+import { misspellingAt, scanMisspellings } from "../src/scan.ts";
 import type { AsyncDictionary } from "../src/spell-worker-client.ts";
 import { SpellSession } from "../src/spell-session.ts";
 
@@ -13,6 +13,10 @@ function asAsync(dictionaries: DictionarySet, ids: readonly string[] = DEFAULT_D
     async scan(sample, personal) {
       return { ranges: scanMisspellings(sample, (word) => personal.words.includes(word.toLowerCase()) || dictionaries.correct(word)),
         dictionaryChecks: 0 };
+    },
+    async suggest(sample, offset, personal) {
+      const found = misspellingAt(sample, offset, (word) => personal.words.includes(word.toLowerCase()) || dictionaries.correct(word), undefined);
+      return found && { start: found.start, end: found.end, words: dictionaries.suggest(found.word) };
     },
     dispose: () => dictionaries.dispose(),
     failed: false,
@@ -27,7 +31,7 @@ async function accepts(session: SpellSession, word: string) {
 
 function english(dispose = () => {}, accepted = "hello", ids: readonly string[] = DEFAULT_DICTIONARY_IDS) {
   const dictionaries = new DictionarySet();
-  dictionaries.add("test", { correct: (word) => word === accepted, dispose });
+  dictionaries.add("test", { correct: (word) => word === accepted, suggest: () => [], dispose });
   return asAsync(dictionaries, ids);
 }
 
@@ -165,8 +169,8 @@ test("explicit on refreshes saved words without reloading active dictionaries", 
 test("changing active dictionaries keeps the old checker until the new set is ready", async () => {
   let retired = 0;
   const original = new DictionarySet();
-  original.add("test", { correct: (word) => word === "hello", dispose: () => retired++ });
-  original.add("extra", { correct: (word) => word === "color" });
+  original.add("test", { correct: (word) => word === "hello", suggest: () => [], dispose: () => retired++ });
+  original.add("extra", { correct: (word) => word === "color", suggest: () => [] });
   const load = deferred<AsyncDictionary>();
   const session = new SpellSession(words(), (ids) => ids.length === 2 ? Promise.resolve(asAsync(original)) : load.promise);
   await session.activate({ action: "on", checkEditor: ready });

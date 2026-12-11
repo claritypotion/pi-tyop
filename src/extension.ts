@@ -1,13 +1,14 @@
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { KeyId } from "@earendil-works/pi-tui";
 import { isBuiltinDictionaryId, type SkippedDictionary } from "./dictionary.ts";
 import { PersonalWordFile, type PersonalWordEdit } from "./personal-word-file.ts";
 import { PersonalWords } from "./personal-words.ts";
 import { createPiEditorHost } from "./pi-editor-host.ts";
 import { readSettingsFile, updateSettingsFile } from "./settings-file.ts";
 import { showSettingsPanel, type DictionaryChoice } from "./settings-panel.ts";
-import { DEFAULT_TYOP_SETTINGS, dictionaryLabel } from "./settings.ts";
+import { DEFAULT_TYOP_SETTINGS, dictionaryLabel, NO_KEY } from "./settings.ts";
 import { SpellSession } from "./spell-session.ts";
 import { loadSpellWorker } from "./spell-worker-client.ts";
 import { findSystemDictionary, listSystemDictionaries } from "./system-dictionaries.ts";
@@ -154,15 +155,17 @@ async function setActivation(
   }
 }
 
-export default function tyopExtension(pi: ExtensionAPI) {
-  registerTyop(pi, loadSpellWorker);
+export default function tyopExtension(pi: ExtensionAPI): Promise<void> {
+  return registerTyop(pi, loadSpellWorker);
 }
 
-export function registerTyop(pi: ExtensionAPI, load: ConstructorParameters<typeof SpellSession>[1]) {
+/** Resolves once the suggestion key is registered; everything else is registered before it returns. */
+export function registerTyop(pi: ExtensionAPI, load: ConstructorParameters<typeof SpellSession>[1]): Promise<void> {
   // Keep the original on-disk location so renaming doesn't lose saved words.
   const wordPath = join(getAgentDir(), "pi-spell", "words", "en.txt");
   const globalPath = join(getAgentDir(), "tyop.json");
   let settings = DEFAULT_TYOP_SETTINGS;
+  let activeKey = NO_KEY;
   let sessionUI: UI | undefined;
   const session = new SpellSession(new PersonalWords(new PersonalWordFile(wordPath)), load, () => {
     try { editor.reset(); } finally {
@@ -210,14 +213,17 @@ export function registerTyop(pi: ExtensionAPI, load: ConstructorParameters<typeo
       const result = await updateSettingsFile(globalPath, change);
       if (!session.closed) {
         settings = result.settings;
-        if (result.status === "saved") ui.notify("Global defaults saved", "info");
+        if (result.status === "saved") {
+          ui.notify(change.kind !== "suggestion-key" ? "Global defaults saved"
+            : settings.suggestionKey === activeKey ? "Suggestion key saved" : "Suggestion key saved. Run /reload to use it.", "info");
+        }
         if (result.lockReleaseWarning) ui.notify(result.lockReleaseWarning, "warning");
         // Keep the panel responsive if a save retargets the initial background load.
         if (session.activationState === "loading") startInBackground(ui, "sync-selection", true);
         else await setActivation(session, editor, ui, "sync-selection", settings.dictionaries, true);
       }
       return result;
-    }, choices);
+    }, choices, activeKey);
   }
 
   pi.registerCommand("tyop", {
@@ -235,5 +241,18 @@ export function registerTyop(pi: ExtensionAPI, load: ConstructorParameters<typeo
       else if (command.action === "settings") await configure(ui);
       else await setSession(ui, command.action === "on");
     },
+  });
+
+  // Pi 1.8 reads extension shortcuts once per load, so the key is read here, while
+  // Pi awaits this factory, and a changed key takes effect after /reload.
+  // An unreadable file is reported when the session starts.
+  return readSettingsFile(globalPath).catch(() => DEFAULT_TYOP_SETTINGS).then(({ suggestionKey }) => {
+    activeKey = suggestionKey;
+    if (activeKey === NO_KEY) return;
+    // eslint-disable-next-line typescript/no-unsafe-type-assertion -- Settings check the format; a key Pi does not know never fires.
+    pi.registerShortcut(activeKey as KeyId, {
+      description: "List suggestions for the misspelled word at the cursor; repeat to write the next one",
+      handler: ({ mode, ui }) => mode === "tui" ? editor.fix(ui) : undefined,
+    });
   });
 }
