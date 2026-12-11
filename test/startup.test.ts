@@ -33,7 +33,7 @@ async function fixture(t: TestContext, initialDraft = "") {
   const loadStarted = deferred<void>();
   const worker = deferred<AsyncDictionary>();
   const disposed = deferred<void>();
-  const redrawn = deferred<void>();
+  const redrawn = deferred<number>();
   const notified = deferred<void>();
   const notices: string[] = [];
   const originalRender = () => ["top", draft, "bottom"];
@@ -49,8 +49,8 @@ async function fixture(t: TestContext, initialDraft = "") {
     getEditorComponent: () => editorFactory,
     setEditorComponent(next: EditorFactory) {
       swaps++;
-      editorFactory = next;
-      next({ requestRender: () => redrawn.resolve() } as unknown as Parameters<EditorFactory>[0],
+      editorFactory = next; // Pi publishes the outer factory before calling it.
+      next({ requestRender: () => redrawn.resolve(publications) } as unknown as Parameters<EditorFactory>[0],
         {} as Parameters<EditorFactory>[1], {} as Parameters<EditorFactory>[2]);
     },
     notify(message: string) { notices.push(message); notified.resolve(); },
@@ -102,6 +102,13 @@ async function fixture(t: TestContext, initialDraft = "") {
     fail() { worker.reject(new Error("fixture load failure")); },
     async run(args: string) { assert.ok(command); await command(args, context); },
     displaceFactory() { editorFactory = upstreamFactory; },
+    publishOuterFactory() {
+      const inner = editorFactory;
+      const outer: EditorFactory = (...args) => inner(...args);
+      ui.setEditorComponent(outer);
+      return outer;
+    },
+    get editorFactory() { return editorFactory; },
     set draft(text: string) { draft = text; },
     get draft() { return draft; },
     get swaps() { return swaps; },
@@ -126,6 +133,24 @@ test("discovery returns before the worker; readiness only redraws the editor the
   assert.equal(app.swaps, 1);
   assert.equal(app.draft, "a new drafft");
   assert.deepEqual(app.notices, []);
+});
+
+test("startup readiness preserves a cooperative outer factory published while the worker is pending", options, async (t) => {
+  const app = await fixture(t);
+  await app.startLoading();
+  app.draft = "a new drafft";
+  const outer = app.publishOuterFactory();
+  assert.equal(app.editorFactory, outer);
+  assert.ok(app.patched, "the outer factory delegates to Tyop's wrapper");
+  assert.equal(app.publications, 0);
+  app.ready();
+  const publicationsAtRedraw = await Promise.race([app.redrawn, app.notified.then(() => undefined)]);
+  assert.deepEqual(app.notices, []);
+  assert.equal(publicationsAtRedraw, 1, "activation redraws after publishing the checker");
+  assert.equal(app.publications, 1);
+  assert.equal(app.editorFactory, outer);
+  assert.equal(app.swaps, 2, "readiness must not recreate the editor");
+  assert.equal(app.draft, "a new drafft");
 });
 
 test("explicit on reports that the pending startup load is still running", options, async (t) => {
