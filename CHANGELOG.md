@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Mark the Pi packages Tyop uses as optional peer dependencies, so installing with pnpm or npm no longer pulls in all of Pi. Also declare `@earendil-works/pi-tui`, which Tyop imports.
+
 ## 0.2.4
 
 - Load spell dictionaries in the background so Pi can start without waiting. Tyop shows when dictionaries are still loading and leaves restored drafts alone.
