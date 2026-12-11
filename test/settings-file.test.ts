@@ -36,6 +36,21 @@ test("absent storage uses defaults; writes contain only Tyop settings", async (t
   assert.deepEqual(await readdir(dirname(path)), ["settings.json"]);
 });
 
+test("reads settings with a UTF-8 BOM and writes JSON without it", async (t) => {
+  const path = join(await fixture(t), "settings.json");
+  const initial = { enabled: false, dictionaries: ["en-US"] };
+  const original = `\uFEFF${JSON.stringify(initial)}\n`;
+  await writeFile(path, original);
+
+  assert.deepEqual(await readSettingsFile(path), initial);
+  assert.equal((await updateSettingsFile(path, disableGb)).status, "unchanged");
+  assert.equal(await readFile(path, "utf8"), original);
+
+  const expected = { ...initial, enabled: true };
+  assert.deepEqual(await updateSettingsFile(path, enable), { settings: expected, status: "saved" });
+  assert.deepEqual(JSON.parse(await readFile(path, "utf8")), expected);
+});
+
 test("independent processes update different preferences without losing either edit", async (t) => {
   const root = await fixture(t);
   const path = join(root, "tyop.json");

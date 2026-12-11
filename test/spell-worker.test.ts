@@ -115,11 +115,11 @@ test("idle worker exit requests a repaint that clears visible marks; explicit on
   } as unknown as UI;
   /* oxlint-enable typescript/no-unsafe-type-assertion, typescript/no-unsafe-class-instance-assignment */
   const attach = () => host.attach(ui);
-  const first = session.activate("on", attach, ["en-US"]);
+  const first = session.activate({ action: "on", checkEditor: attach, ids: ["en-US"] });
   const original = workers[0];
   assert.ok(original);
   original.reply({ type: "ready" });
-  assert.equal((await first)?.status, "on");
+  assert.equal((await first).status, "on");
   assert.equal(component.render(20), rows);
   const result = { ranges: [{ start: 0, end: 5 }], dictionaryChecks: 1 };
   original.reply({ type: "scanned", result });
@@ -134,11 +134,11 @@ test("idle worker exit requests a repaint that clears visible marks; explicit on
   assert.equal(session.checker, undefined);
   assert.equal(workers.length, 1, "no implicit respawn or scan loop");
 
-  const retry = session.activate("on", attach, ["en-US"]);
+  const retry = session.activate({ action: "on", checkEditor: attach, ids: ["en-US"] });
   const replacement = workers[1];
   assert.ok(replacement);
   replacement.reply({ type: "ready" });
-  assert.equal((await retry)?.status, "on");
+  assert.equal((await retry).status, "on");
   assert.equal(component.render(20), rows);
   replacement.reply({ type: "scanned", result });
   await setImmediate();

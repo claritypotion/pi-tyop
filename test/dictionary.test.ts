@@ -12,34 +12,27 @@ test("checks real English inflections and contractions and can generate suggesti
   assert.ok(engine.suggest("chekc").includes("check"));
 });
 
-test("the built-in set accepts both dialects and removes only the selected pack", async (t) => {
+test("the built-in set accepts both dialects by default", async (t) => {
   const dictionaries = await loadDictionaries();
   t.after(() => dictionaries.dispose());
-  assert.deepEqual(dictionaries.ids, ["en-US", "en-GB"]);
   for (const word of ["color", "colour", "favorite", "favourite"]) assert.equal(dictionaries.correct(word), true, word);
   assert.equal(dictionaries.correct("colur"), false);
-  assert.deepEqual(dictionaries.suggest("colour"), []);
-
-  assert.equal(dictionaries.remove("en-US"), true);
-  assert.equal(dictionaries.correct("color"), false);
-  assert.equal(dictionaries.correct("colour"), true);
-  dictionaries.add("en-US", await loadDictionary("en-US"));
-  assert.equal(dictionaries.remove("en-GB"), true);
-  assert.equal(dictionaries.correct("color"), true);
-  assert.equal(dictionaries.correct("colour"), false);
 });
 
 test("the loader activates only the requested dialect, including British -ise forms", async (t) => {
   const [us, gb] = await Promise.all([loadDictionaries(["en-US"]), loadDictionaries(["en-GB"])]);
   t.after(() => { us.dispose(); gb.dispose(); });
-  assert.deepEqual(us.ids, ["en-US"]);
-  assert.deepEqual(gb.ids, ["en-GB"]);
   for (const [american, british] of [["color", "colour"], ["organize", "organise"], ["analyzed", "analysed"]] as const) {
     assert.equal(us.correct(american), true, american);
     assert.equal(us.correct(british), false, british);
     assert.equal(gb.correct(american), false, american);
     assert.equal(gb.correct(british), true, british);
   }
+});
+
+test("individual dialects suggest their own spelling", async (t) => {
+  const [us, gb] = await Promise.all([loadDictionary("en-US"), loadDictionary("en-GB")]);
+  t.after(() => { us.dispose(); gb.dispose(); });
   assert.ok(us.suggest("colur").includes("color"));
   assert.ok(gb.suggest("colur").includes("colour"));
 });

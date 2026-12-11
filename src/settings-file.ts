@@ -1,45 +1,23 @@
-import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { mkdir, open, rename, unlink } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { DEFAULT_DICTIONARY_IDS } from "./dictionary.ts";
+import { readBoundedText, replaceTextFile } from "./file-io.ts";
 import { hasCode, withFileLock, type LockReleaseNotice } from "./file-lock.ts";
 import { DEFAULT_TYOP_SETTINGS, parseTyopSettings, type TyopSettings, type TyopSettingsChange, type TyopSettingsUpdate } from "./settings.ts";
 
 const MAX_FILE_BYTES = 64 * 1024;
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
-async function readText(path: string): Promise<string | undefined> {
-  // Refuse final-component symlinks and avoid blocking when opening a FIFO.
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error: unknown) => {
-    if (hasCode(error, "ENOENT")) return undefined;
-    if (hasCode(error, "ELOOP")) throw new Error("symbolic links are not supported", { cause: error });
-    throw error;
-  });
-  if (file === undefined) return undefined;
-  try {
-    const stat = await file.stat();
-    if (!stat.isFile()) throw new Error("not a regular file");
-    const tooLarge = () => new RangeError(`file exceeds ${MAX_FILE_BYTES} bytes`);
-    if (stat.size > MAX_FILE_BYTES) throw tooLarge();
-
-    // Enforce the limit even if the file grows after stat().
-    const bytes = Buffer.allocUnsafe(MAX_FILE_BYTES + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      // eslint-disable-next-line no-await-in-loop -- The next read depends on the previous byte count.
-      const { bytesRead } = await file.read(bytes, length, bytes.length - length, null);
-      if (bytesRead === 0) return utf8.decode(bytes.subarray(0, length));
-      length += bytesRead;
-    }
-    throw tooLarge();
-  } finally {
-    await file.close();
-  }
-}
-
 async function readGlobal(path: string): Promise<TyopSettings> {
-  const text = await readText(path);
+  const text = await readBoundedText(path, {
+    maxBytes: MAX_FILE_BYTES,
+    decoder: utf8,
+    notRegularFile: "not a regular file",
+    sizeError: () => new RangeError(`file exceeds ${MAX_FILE_BYTES} bytes`),
+    mapOpenError: (error) => hasCode(error, "ELOOP")
+      ? new Error("symbolic links are not supported", { cause: error })
+      : error,
+  });
   if (text === undefined) return DEFAULT_TYOP_SETTINGS;
   let value: unknown;
   try {
@@ -79,23 +57,6 @@ function applyChange(settings: TyopSettings, change: TyopSettingsChange): TyopSe
   return { settings: { ...settings, dictionaries }, status: "saved" };
 }
 
-async function replaceFile(path: string, settings: TyopSettings): Promise<void> {
-  const temp = `${path}.${randomUUID()}.tmp`;
-  const file = await open(temp, "wx", 0o600);
-  try {
-    try {
-      await file.writeFile(`${JSON.stringify(settings, null, 2)}\n`, "utf8");
-      await file.sync();
-    } finally {
-      await file.close();
-    }
-    await rename(temp, path);
-  } catch (error) {
-    await unlink(temp).catch(() => {});
-    throw error;
-  }
-}
-
 /** Re-read under the lock so a stale panel cannot overwrite unrelated settings. */
 export async function updateSettingsFile(path: string, change: TyopSettingsChange): Promise<TyopSettingsUpdate & LockReleaseNotice> {
   const target = resolve(path);
@@ -103,7 +64,7 @@ export async function updateSettingsFile(path: string, change: TyopSettingsChang
     await mkdir(dirname(target), { recursive: true, mode: 0o700 });
     const { result, ...notice } = await withFileLock(target, async () => {
       const update = applyChange(await readGlobal(target), change);
-      if (update.status === "saved") await replaceFile(target, update.settings);
+      if (update.status === "saved") await replaceTextFile(target, () => `${JSON.stringify(update.settings, null, 2)}\n`);
       return update;
     });
     return { ...result, ...notice };
