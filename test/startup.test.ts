@@ -28,12 +28,13 @@ async function fixture(t: TestContext, initialDraft = "") {
   let shutdown: ((event: SessionShutdownEvent) => Promise<void>) | undefined;
   let command: Command | undefined;
   let swaps = 0;
-  let loadSignal: AbortSignal | undefined;
   let publications = 0;
+  let onDraftRead: (() => void) | undefined;
+  const loadSignals: AbortSignal[] = [];
   const loadStarted = deferred<void>();
-  const worker = deferred<AsyncDictionary>();
-  const replacement = deferred<AsyncDictionary>();
-  const disposed = deferred<void>();
+  const loads = [0, 1].map(() => ({ worker: deferred<AsyncDictionary>(), disposed: deferred<void>() }));
+  const [first, replacement] = loads;
+  assert.ok(first && replacement);
   const redrawn = deferred<number>();
   const notified = deferred<void>();
   const notices: string[] = [];
@@ -44,9 +45,11 @@ async function fixture(t: TestContext, initialDraft = "") {
   };
   /* oxlint-disable typescript/no-unsafe-type-assertion, typescript/no-unsafe-class-instance-assignment -- Model only the Pi UI members Tyop calls. */
   const upstreamFactory = (() => component) as unknown as EditorFactory;
+  const displacedComponent = { ...component };
+  const displacedFactory = (() => displacedComponent) as unknown as EditorFactory;
   let editorFactory = upstreamFactory;
   const ui = {
-    getEditorText: () => draft,
+    getEditorText: () => { onDraftRead?.(); return draft; },
     getEditorComponent: () => editorFactory,
     setEditorComponent(next: EditorFactory) {
       swaps++;
@@ -69,11 +72,12 @@ async function fixture(t: TestContext, initialDraft = "") {
   process.env.PI_CODING_AGENT_DIR = agentDir;
   try {
     registerTyop(pi, (_ids, signal) => {
-      const pending = loadSignal ? replacement : worker;
-      loadSignal = signal;
+      const pending = loads[loadSignals.length];
+      loadSignals.push(signal);
+      assert.ok(pending, "unexpected extra load");
       loadStarted.resolve();
       // Intentionally ignore abort: the session must also reject and dispose of a late candidate.
-      return pending.promise;
+      return pending.worker.promise;
     });
   } finally {
     if (previousDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -87,7 +91,7 @@ async function fixture(t: TestContext, initialDraft = "") {
     await discovery({ type: "resources_discover", reason: "startup", cwd: agentDir }, context);
   }
   return {
-    discover, close, redrawn: redrawn.promise, disposed: disposed.promise, notified: notified.promise, notices,
+    discover, close, redrawn: redrawn.promise, disposed: first.disposed.promise, notified: notified.promise, notices,
     async startLoading() {
       const discoveryDone = discover();
       await loadStarted.promise;
@@ -96,15 +100,16 @@ async function fixture(t: TestContext, initialDraft = "") {
       assert.equal(swaps, 1, "wrap the editor installed by session_start before returning");
     },
     ready(which: "first" | "replacement" = "first") {
-      const pending = which === "first" ? worker : replacement;
-      pending.resolve({
+      const pending = which === "first" ? first : replacement;
+      pending.worker.resolve({
         ids: ["en-US", "en-GB"], scan: async () => ({ ranges: [], dictionaryChecks: 0 }),
-        onFailure() { publications++; }, dispose: () => disposed.resolve(),
+        onFailure() { publications++; }, dispose: () => pending.disposed.resolve(),
       });
     },
-    fail() { worker.reject(new Error("fixture load failure")); },
+    fail() { first.worker.reject(new Error("fixture load failure")); },
     async run(args: string) { assert.ok(command); await command(args, context); },
-    displaceFactory() { editorFactory = upstreamFactory; },
+    onDraftRead(callback: () => void) { onDraftRead = callback; },
+    displaceFactory() { editorFactory = displacedFactory; return displacedFactory; },
     publishOuterFactory() {
       const inner = editorFactory;
       const outer: EditorFactory = (...args) => inner(...args);
@@ -116,8 +121,10 @@ async function fixture(t: TestContext, initialDraft = "") {
     get draft() { return draft; },
     get swaps() { return swaps; },
     get publications() { return publications; },
-    get loadSignal() { return loadSignal; },
+    get loadSignal() { return loadSignals.at(-1); },
+    get loadCount() { return loadSignals.length; },
     get patched() { return component.render !== originalRender; },
+    get displacedPatched() { return displacedComponent.render !== originalRender; },
   };
 }
 
@@ -145,11 +152,13 @@ test("startup readiness preserves a cooperative outer factory published while th
   const outer = app.publishOuterFactory();
   assert.equal(app.editorFactory, outer);
   assert.ok(app.patched, "the outer factory delegates to Tyop's wrapper");
+  await app.run("on");
+  assert.equal(app.loadCount, 1, "a cooperative wrapper still owns the live attachment");
+  assert.equal(app.loadSignal?.aborted, false);
   assert.equal(app.publications, 0);
   app.ready();
-  const publicationsAtRedraw = await Promise.race([app.redrawn, app.notified.then(() => undefined)]);
-  assert.deepEqual(app.notices, []);
-  assert.equal(publicationsAtRedraw, 1, "activation redraws after publishing the checker");
+  assert.equal(await app.redrawn, 1, "activation redraws after publishing the checker");
+  assert.deepEqual(app.notices, ["Spell dictionaries are still loading."]);
   assert.equal(app.publications, 1);
   assert.equal(app.editorFactory, outer);
   assert.equal(app.swaps, 2, "readiness must not recreate the editor");
@@ -200,6 +209,80 @@ test("a newer editor factory is not replaced on readiness, even with an empty dr
   assert.equal(app.publications, 0);
   assert.equal(app.swaps, 1);
   assert.deepEqual(app.notices, ["Pi's editor was replaced. Retry /tyop on before composing a draft."]);
+});
+
+test("explicit on retries the pending load on a replacement editor with an empty draft", options, async (t) => {
+  const app = await fixture(t);
+  await app.startLoading();
+  const originalSignal = app.loadSignal;
+  const displaced = app.displaceFactory();
+  const retry = app.run("on");
+  assert.equal(app.loadCount, 2);
+  assert.equal(originalSignal?.aborted, true);
+  assert.equal(app.loadSignal?.aborted, false);
+  assert.equal(app.swaps, 2);
+  assert.notEqual(app.editorFactory, displaced);
+  assert.equal(app.patched, false, "retire the old editor patch");
+  assert.equal(app.displacedPatched, true, "the new wrapper delegates to the replacement factory");
+
+  app.ready();
+  await app.disposed;
+  await setImmediate();
+  assert.equal(app.publications, 0);
+  assert.deepEqual(app.notices, []);
+
+  app.ready("replacement");
+  await retry;
+  assert.equal(await app.redrawn, 1);
+  assert.equal(app.publications, 1);
+  assert.equal(app.swaps, 2);
+  assert.match(app.notices[0] ?? "", /^Spell underlines on/);
+  assert.equal(app.notices.length, 1);
+});
+
+for (const stop of ["shutdown", "off"] as const) {
+  test(`${stop} during a retry's draft check prevents a stale editor swap`, options, async (t) => {
+    const app = await fixture(t);
+    await app.startLoading();
+    const displaced = app.displaceFactory();
+    let stopping: Promise<void> | undefined;
+    app.onDraftRead(() => { stopping = stop === "shutdown" ? app.close("quit") : app.run("off"); });
+    await app.run("on");
+    assert.ok(stopping, "the retry reached the host's draft check");
+    await stopping;
+    assert.equal(app.loadSignal?.aborted, true);
+    assert.equal(app.loadCount, 1);
+    assert.equal(app.swaps, 1);
+    assert.equal(app.editorFactory, displaced);
+    assert.equal(app.displacedPatched, false);
+
+    app.ready();
+    await app.disposed;
+    assert.equal(app.publications, 0);
+    assert.deepEqual(app.notices, stop === "shutdown" ? [] : ["Spell underlines off"]);
+  });
+}
+
+test("explicit on never recreates a displaced editor with a nonempty draft", options, async (t) => {
+  const app = await fixture(t);
+  await app.startLoading();
+  const originalSignal = app.loadSignal;
+  const current = app.displaceFactory();
+  app.draft = "a new drafft";
+  await app.run("on");
+  assert.equal(app.loadCount, 1);
+  assert.equal(originalSignal?.aborted, true);
+  assert.equal(app.swaps, 1);
+  assert.equal(app.editorFactory, current);
+  assert.equal(app.displacedPatched, false);
+  assert.equal(app.draft, "a new drafft");
+  assert.match(app.notices[0] ?? "", /before composing a draft/);
+
+  app.ready();
+  await app.disposed;
+  await setImmediate();
+  assert.equal(app.publications, 0);
+  assert.equal(app.notices.length, 1);
 });
 
 test("discovery refuses to replace an editor with a restored draft", options, async (t) => {

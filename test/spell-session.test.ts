@@ -171,7 +171,9 @@ test("changing active dictionaries keeps the old checker until the new set is re
   await session.editWord("add", "tyop", true);
   const version = session.checkerVersion;
   const switching = session.activate({ action: "sync-selection", checkEditor: ready, ids: ["en-GB"] });
-  const duplicate = await session.activate({ action: "on", checkEditor: unexpectedAttach, ids: ["en-GB"] });
+  const duplicate = await session.activate({
+    action: "on", retryReplacedEditor: true, checkEditor: unexpectedAttach, prepareEditor: unexpectedAttach, ids: ["en-GB"],
+  });
   assert.equal(duplicate.status, "coalesced");
   assert.equal(session.activationState, "on");
   assert.equal(await accepts(session, "color"), true);
@@ -283,6 +285,36 @@ test("turning checking off disposes the active set and cancels a pending diction
   assert.equal(session.checker, undefined);
   assert.equal(discarded, 1);
 });
+
+for (const stopDuring of ["ownership check", "abort callback"] as const) {
+  test(`turning off during the retry's ${stopDuring} prevents a new attachment and load`, async () => {
+    const load = deferred<AsyncDictionary>();
+    let loads = 0;
+    let disposed = 0;
+    let stopped: ReturnType<SpellSession["activate"]> | undefined;
+    const stop = () => { stopped = session.activate({ action: "off", checkEditor: unexpectedAttach }); };
+    const session = new SpellSession(words(), (_ids, signal) => {
+      loads++;
+      if (stopDuring === "abort callback") signal.addEventListener("abort", stop, { once: true });
+      return load.promise;
+    });
+    const first = session.activate({ action: "on", checkEditor: unexpectedAttach, prepareEditor: ready });
+    const retry = await session.activate({
+      action: "on", retryReplacedEditor: true, prepareEditor: unexpectedAttach,
+      checkEditor() {
+        if (stopDuring === "ownership check") stop();
+        return "editor-replaced";
+      },
+    });
+    assert.deepEqual(await stopped, { status: "off" });
+    assert.equal(retry.status, "superseded");
+    assert.equal(loads, 1);
+    load.resolve(english(() => disposed++));
+    assert.equal((await first).status, "superseded");
+    assert.equal(disposed, 1);
+    assert.equal(session.activationState, "off");
+  });
+}
 
 test("turning off during editor preparation supersedes activation before loading", async () => {
   const session = new SpellSession(words(), () => assert.fail("Unexpected worker load"));
