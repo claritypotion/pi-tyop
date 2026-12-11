@@ -13,6 +13,7 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
   let instance: { published: EditorFactory | undefined } | undefined;
   let attachment: ReturnType<typeof installUnderline>;
   let requestRender: (() => void) | undefined;
+  let closed = false;
 
   function releaseInstance() {
     const previous = attachment;
@@ -41,6 +42,7 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
 
   return {
     attach(ui: UI): "ready" | "draft-present" | "unsupported-editor" {
+      if (closed) return "unsupported-editor";
       const state = checkAttachment(ui);
       if (state !== "editor-replaced") return state;
       try {
@@ -48,6 +50,8 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
         // Pi transfers text on a factory swap, not cursor or mode. In particular,
         // pi-vim's Ex bridge may invoke this command over a live draft.
         if (ui.getEditorText().length > 0) return "draft-present";
+        // Host callbacks can replace the editor or end the session during preparation.
+        if (ui.getEditorComponent() !== current || closed) return "unsupported-editor";
 
         const wrapper: EditorFactory = (tui, theme, keys) => {
           // Pi publishes the outer factory before it delegates. Track that
@@ -96,6 +100,7 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
       requestRender?.();
     },
     close() {
+      closed = true;
       // Restoring the factory via Pi would recreate the editor, and could also
       // clobber a newer factory. Retire ours in place and detach only our render.
       retireFactory();

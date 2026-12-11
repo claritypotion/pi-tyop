@@ -74,6 +74,7 @@ async function setActivation(
     action, ids,
     checkEditor: () => editor.checkAttachment(ui),
     prepareEditor: action === "on" ? () => editor.attach(ui) : undefined,
+    retryReplacedEditor: action === "on" && announce,
   });
   if (session.closed) return;
   switch (result.status) {

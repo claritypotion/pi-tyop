@@ -11,6 +11,7 @@ type Activation = {
   ids?: readonly BuiltinDictionaryId[];
   checkEditor: () => AttachResult;
   prepareEditor?: (() => AttachResult) | undefined;
+  retryReplacedEditor?: boolean;
 };
 type DictionaryLoader = (ids: readonly BuiltinDictionaryId[], signal: AbortSignal) => Promise<AsyncDictionary>;
 type AttachResult = "ready" | "draft-present" | "unsupported-editor" | "editor-replaced";
@@ -25,6 +26,7 @@ type Request = {
   controller: AbortController;
   candidate: AsyncDictionary | undefined;
   requiresActive: boolean;
+  canProbeEditor: boolean;
 };
 
 function sameDictionaries(a: readonly string[] | undefined, b: readonly BuiltinDictionaryId[]): boolean {
@@ -75,9 +77,9 @@ export class SpellSession {
     return (await dictionaries.scan(sample, this.#personal.snapshot())).ranges;
   };
 
-  #cancelRequest(): void {
+  #cancelRequest(next?: Request): void {
     const request = this.#request;
-    this.#request = undefined;
+    this.#request = next;
     const candidate = request?.candidate;
     if (request) {
       request.candidate = undefined;
@@ -106,14 +108,28 @@ export class SpellSession {
     }
   }
 
-  async activate({ action, ids = DEFAULT_DICTIONARY_IDS, checkEditor, prepareEditor }: Activation): Promise<ActivationResult> {
+  async activate({
+    action, ids = DEFAULT_DICTIONARY_IDS, checkEditor, prepareEditor, retryReplacedEditor,
+  }: Activation): Promise<ActivationResult> {
     if (this.closed) return { status: "closed" };
     if (action === "off") {
       this.#deactivate();
       return { status: "off" };
     }
     const previous = this.#dictionaries;
-    if (sameDictionaries(this.#request?.ids, ids)) return { status: "coalesced" };
+    const pending = this.#request;
+    if (pending && sameDictionaries(pending.ids, ids)) {
+      if (action !== "on" || !retryReplacedEditor || !prepareEditor || previous || !pending.canProbeEditor) {
+        return { status: "coalesced" };
+      }
+      // A user retry may take over a displaced initial attachment. Don't
+      // probe recursively or let a host callback's newer intent get clobbered.
+      pending.canProbeEditor = false;
+      let attachment: AttachResult;
+      try { attachment = checkEditor(); } finally { pending.canProbeEditor = true; }
+      if (this.#request !== pending) return { status: "superseded" };
+      if (attachment !== "editor-replaced") return { status: "coalesced" };
+    }
     const replacement = previous !== undefined && !sameDictionaries(previous.ids, ids);
     if (action === "sync-selection") {
       if (previous?.failed || (!previous && !this.#request)) return { status: "no-active-checker" };
@@ -124,22 +140,26 @@ export class SpellSession {
       }
     }
 
-    this.#cancelRequest();
     const request: Request = {
       ids: [...ids], controller: new AbortController(), candidate: undefined,
       requiresActive: this.active && (action === "sync-selection" || !replacement),
+      canProbeEditor: false,
     };
-    this.#request = request;
     const editorFailure = (status: Exclude<AttachResult, "ready">): ActivationResult => {
       if (!replacement) this.#deactivate();
       return { status };
     };
     try {
+      // Own the new intent before aborting the old request, whose callbacks
+      // can themselves trigger another activation or turn checking off.
+      this.#cancelRequest(request);
+      if (this.#request !== request) return { status: "superseded" };
       // Prepare while it is still safe to install the editor wrapper, before
       // waiting for the worker. Recheck ownership after any host callback.
       const prepared = prepareEditor?.();
       if (this.#request !== request) return { status: "superseded" };
       if (prepared && prepared !== "ready") return editorFailure(prepared);
+      request.canProbeEditor = true;
 
       let dictionaries = previous;
       if (replacement || !dictionaries || dictionaries.failed) {
