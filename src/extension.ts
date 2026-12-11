@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isBuiltinDictionaryId, type SkippedDictionary } from "./dictionary.ts";
 import { PersonalWordFile, type PersonalWordEdit } from "./personal-word-file.ts";
@@ -52,7 +52,9 @@ async function readGlobalSettings(ui: UI, path: string) {
 }
 
 function folder(aff: string): string {
-  return dirname(aff).replace(homedir(), "~");
+  const dir = dirname(aff);
+  const home = homedir();
+  return dir === home || dir.startsWith(home + sep) ? `~${dir.slice(home.length)}` : dir;
 }
 
 /** Installed system dictionaries, plus selected ones that have gone missing. A dictionary that failed to load says why. */

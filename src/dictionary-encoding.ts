@@ -11,6 +11,10 @@ function decoderLabel(encoding: string): string | undefined {
   return part === undefined ? undefined : `iso-8859-${part}`;
 }
 
+// Where flags appear: an affix's name, its continuation flags, a flag alias, and after a word.
+const NON_ASCII_AFFIX_FLAG = /^(?:[SP]FX[ \t]+(?:\S+[ \t]+\S+[ \t]+[^\s/]*\/)?|AF[ \t]+)\S*[^\0-\x7f]/m;
+const NON_ASCII_WORD_FLAG = /^(?:[^/\t\n\\]|\\.)*\/\S*[^\0-\x7f]/m;
+
 /**
  * Re-encode a Hunspell pair as UTF-8, whatever its `SET` line declares, and
  * collect the non-ASCII characters it uses (indexed by UTF-16 code unit).
@@ -29,7 +33,12 @@ export function toUtf8Dictionary(files: DictionaryFiles): { files: DictionaryFil
   const dic = decoder.decode(files.dic);
   if (label !== "utf-8") {
     // One-byte flags above ASCII become two bytes; read them as characters.
-    const flag = /^FLAG[ \t]/m.test(aff) ? "" : "\nFLAG UTF-8";
+    const ownFlags = /^FLAG[ \t]/m.test(aff);
+    // A pack's own flag format reads bytes, which the conversion changes.
+    if (ownFlags && (NON_ASCII_AFFIX_FLAG.test(aff) || NON_ASCII_WORD_FLAG.test(dic))) {
+      throw new Error(`Unsupported dictionary flags: non-ASCII flags in ${encoding}`);
+    }
+    const flag = ownFlags ? "" : "\nFLAG UTF-8";
     aff = set ? aff.replace(/^SET[ \t]+\S+/m, `SET UTF-8${flag}`) : `SET UTF-8${flag}\n${aff}`;
   }
   const letters = new Uint8Array(0x10000);

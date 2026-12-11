@@ -74,6 +74,17 @@ test("converts a legacy-encoded pack to UTF-8, keeping its flags, and records it
   assert.equal(new TextDecoder("utf-8", { fatal: true }).decode(stray), "# �\nSET UTF-8\n");
   assert.throws(() => toUtf8Dictionary({ aff: latin2("SET ISCII-DEVANAGARI\n"), dic: latin2("0\n") }), /Unsupported dictionary encoding: ISCII-DEVANAGARI/);
 
+  // A pack's own flag format reads bytes, so non-ASCII flags would not survive the conversion.
+  const long = (aff: string, dic: string) => ({ aff: latin2(`SET ISO8859-2\nFLAG long\n${aff}`), dic: latin2(dic) });
+  for (const pack of [
+    long("SFX \xb1a Y 1\nSFX \xb1a 0 y .\n", "1\nkot\n"),
+    long("SFX Aa Y 1\nSFX Aa 0 y/\xb1b .\n", "1\nkot\n"),
+    long("AF 1\nAF \xb1a\n", "1\nkot/1\n"),
+    long("", "1\nnowy kot/\xb1a\n"),
+  ]) assert.throws(() => toUtf8Dictionary(pack), /Unsupported dictionary flags: non-ASCII flags in ISO8859-2/);
+  const ascii = long("SFX Aa Y 1\nSFX Aa \xb3 \xb3y/Bb .\n", "1\n\xbf\xf3\xb3/Aa\n");
+  assert.match(new TextDecoder().decode(toUtf8Dictionary(ascii).files.aff), /^SET UTF-8\nFLAG long\nSFX Aa Y 1\nSFX Aa ł ły\/Bb \.\n$/);
+
   useDicPath(t, await install(t, { "pl_TEST.aff": polish.aff, "pl_TEST.dic": polish.dic }));
   const { dictionaries: set } = await loadDictionaries(["en-US", "pl_TEST"]);
   t.after(() => set.dispose());
