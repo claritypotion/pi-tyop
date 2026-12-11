@@ -28,6 +28,7 @@ Then turn it on under Dictionaries in `/tyop`. Nothing new is selected by defaul
 
 - Files in older encodings (`SET ISO8859-1` and similar) are converted to UTF-8 in memory.
 - A word with non-ASCII letters is checked only if a selected dictionary uses all of its letters. With English alone, `café` and `Привет` are skipped as before.
+- A selected dictionary that is no longer installed, or that cannot be loaded, is skipped with one warning per session. The others are still checked, and `/tyop` shows the reason next to it.
 - A large dictionary costs memory and load time: about 30 MB and 0.1 s for German, more for Greek or Turkish.
 - Tried with German, Polish, Greek and Hungarian from LibreOffice, and French, Romanian, Catalan, Ukrainian, Bulgarian and Russian. LibreOffice has no Finnish Hunspell dictionary. Words joined by a middle dot, like Catalan `col·legi`, are checked as two words.
 

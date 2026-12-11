@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { isBuiltinDictionaryId } from "./dictionary.ts";
+import { isBuiltinDictionaryId, type SkippedDictionary } from "./dictionary.ts";
 import { PersonalWordFile, type PersonalWordEdit } from "./personal-word-file.ts";
 import { PersonalWords } from "./personal-words.ts";
 import { createPiEditorHost } from "./pi-editor-host.ts";
@@ -50,16 +50,29 @@ async function readGlobalSettings(ui: UI, path: string) {
   }
 }
 
-/** Installed system dictionaries, plus selected ones that have gone missing. */
-async function systemDictionaryChoices(selected: readonly string[]): Promise<DictionaryChoice[]> {
+/** Installed system dictionaries, plus selected ones that have gone missing. A dictionary that failed to load says why. */
+async function systemDictionaryChoices(selected: readonly string[], skipped: readonly SkippedDictionary[]): Promise<DictionaryChoice[]> {
   const installed = await listSystemDictionaries();
   const listed = new Set(installed.map(({ id }) => id));
   const others = selected.filter((id) => !isBuiltinDictionaryId(id) && !listed.has(id));
   const found = await Promise.all(others.map((id) => findSystemDictionary(id)));
+  const failures = new Map(skipped.map(({ id, reason }) => [id, `Could not load: ${reason}`]));
   return [
-    ...installed.map(({ id, aff }) => ({ id, note: dirname(aff) })),
-    ...others.map((id, index) => ({ id, note: found[index] ? dirname(found[index].aff) : "Not installed. Turn off to remove it." })),
+    ...installed.map(({ id, aff }) => ({ id, note: failures.get(id) ?? dirname(aff) })),
+    ...others.map((id, index) => ({ id, note: found[index] ? failures.get(id) ?? dirname(found[index].aff) : "Not installed. Turn off to remove it." })),
   ];
+}
+
+const reportedSkips = new WeakMap<SpellSession, Set<string>>();
+
+/** Warn about each skipped dictionary once per session; the settings panel keeps showing the reason. */
+function reportSkippedDictionaries(session: SpellSession, ui: UI) {
+  const reported = reportedSkips.get(session) ?? new Set<string>();
+  reportedSkips.set(session, reported);
+  const fresh = session.skippedDictionaries.filter(({ id, reason }) => !reported.has(`${id}\n${reason}`));
+  if (!fresh.length) return;
+  for (const { id, reason } of fresh) reported.add(`${id}\n${reason}`);
+  ui.notify(`Could not load ${fresh.map(({ id, reason }) => `${id} (${reason})`).join(", ")}. Other dictionaries are still checked.`, "warning");
 }
 
 async function editWord(session: SpellSession, editor: EditorHost, ui: UI, command: Extract<Command, { word: string }>) {
@@ -107,7 +120,7 @@ async function setActivation(
     case "on":
       if (!session.active) break;
       if (result.wordListUnreadable) ui.notify("Could not read your personal word list; keeping the last known list.", "warning");
-      if (session.missingDictionaryIds.length) ui.notify(`Dictionary not installed, so not checked: ${session.missingDictionaryIds.join(", ")}`, "warning");
+      reportSkippedDictionaries(session, ui);
       editor.redraw();
       if (announce) ui.notify(`Spell underlines on (${dictionaryLabel(ids)})`, "info");
       break;
@@ -179,7 +192,7 @@ export function registerTyop(pi: ExtensionAPI, load: ConstructorParameters<typeo
     const saved = await readGlobalSettings(ui, globalPath);
     if (session.closed) return;
     if (saved) settings = saved;
-    const choices = await systemDictionaryChoices(settings.dictionaries);
+    const choices = await systemDictionaryChoices(settings.dictionaries, session.skippedDictionaries);
     if (session.closed) return;
     const effectiveState = () => editor.checkAttachment(ui) === "ready" ? session.activationState : "off";
     await showSettingsPanel(ui, effectiveState, saved, (enabled) => setSession(ui, enabled), async (change) => {

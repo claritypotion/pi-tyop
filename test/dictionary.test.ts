@@ -13,14 +13,15 @@ test("checks real English inflections and contractions and can generate suggesti
 });
 
 test("the built-in set accepts both dialects by default", async (t) => {
-  const dictionaries = await loadDictionaries(["en-US", "en-GB"]);
+  const { dictionaries, skipped } = await loadDictionaries(["en-US", "en-GB"]);
+  assert.deepEqual(skipped, []);
   t.after(() => dictionaries.dispose());
   for (const word of ["color", "colour", "favorite", "favourite"]) assert.equal(dictionaries.correct(word), true, word);
   assert.equal(dictionaries.correct("colur"), false);
 });
 
 test("the loader activates only the requested dialect, including British -ise forms", async (t) => {
-  const [us, gb] = await Promise.all([loadDictionaries(["en-US"]), loadDictionaries(["en-GB"])]);
+  const [{ dictionaries: us }, { dictionaries: gb }] = await Promise.all([loadDictionaries(["en-US"]), loadDictionaries(["en-GB"])]);
   t.after(() => { us.dispose(); gb.dispose(); });
   for (const [american, british] of [["color", "colour"], ["organize", "organise"], ["analyzed", "analysed"]] as const) {
     assert.equal(us.correct(american), true, american);
@@ -48,12 +49,17 @@ test("both ESDB packs retain affixes and curly apostrophe conversion and add new
   }
 });
 
-test("partial loading failure disposes earlier handles; duplicates fail before loading", async () => {
-  const first = await loadDictionary("en-US");
-  await assert.rejects(loadDictionaries(["en-US", "en-GB"], async (id) => {
-    if (id === "en-GB") throw new Error("second pack failed");
-    return first;
-  }), /second pack failed/);
-  assert.throws(() => first.correct("check"), /disposed/);
+async function failGb(id: string) {
+  if (id === "en-GB") throw new Error("second pack failed");
+  return loadDictionary(id);
+}
+
+test("a pack that fails to load is skipped with its reason; loading fails only when none loads", async (t) => {
+  const { dictionaries, skipped } = await loadDictionaries(["en-US", "en-GB"], failGb);
+  t.after(() => dictionaries.dispose());
+  assert.deepEqual(skipped, [{ id: "en-GB", reason: "second pack failed" }]);
+  assert.equal(dictionaries.correct("color"), true);
+  assert.equal(dictionaries.correct("colour"), false);
+  await assert.rejects(loadDictionaries(["en-GB"], failGb), /Could not load en-GB: second pack failed/);
   await assert.rejects(loadDictionaries(["en-US", "en-US"], () => assert.fail("Unexpected load")), /Duplicate/);
 });

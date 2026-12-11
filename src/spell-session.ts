@@ -1,4 +1,4 @@
-import { DEFAULT_DICTIONARY_IDS } from "./dictionary.ts";
+import { DEFAULT_DICTIONARY_IDS, type SkippedDictionary } from "./dictionary.ts";
 import type { PersonalWordEdit } from "./personal-word-file.ts";
 import type { PersonalWords } from "./personal-words.ts";
 import type { Range } from "./scan.ts";
@@ -61,9 +61,9 @@ export class SpellSession {
     return this.active ? "on" : this.#request ? "loading" : "off";
   }
 
-  /** Selected dictionaries the active checker could not find. */
-  get missingDictionaryIds(): readonly string[] {
-    return (this.active ? this.#dictionaries?.missing : undefined) ?? [];
+  /** Selected dictionaries the active checker could not load. */
+  get skippedDictionaries(): readonly SkippedDictionary[] {
+    return (this.active ? this.#dictionaries?.skipped : undefined) ?? [];
   }
 
   get checker(): ((sample: string) => Promise<readonly Range[]>) | undefined {

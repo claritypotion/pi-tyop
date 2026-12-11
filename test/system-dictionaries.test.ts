@@ -75,19 +75,23 @@ test("converts a legacy-encoded pack to UTF-8, keeping its flags, and records it
   assert.throws(() => toUtf8Dictionary({ aff: latin2("SET ISCII-DEVANAGARI\n"), dic: latin2("0\n") }), /Unsupported dictionary encoding: ISCII-DEVANAGARI/);
 
   useDicPath(t, await install(t, { "pl_TEST.aff": polish.aff, "pl_TEST.dic": polish.dic }));
-  const set = await loadDictionaries(["en-US", "pl_TEST"]);
+  const { dictionaries: set } = await loadDictionaries(["en-US", "pl_TEST"]);
   t.after(() => set.dispose());
   const draft = "The żółwy and ŻÓŁW chekc kotem koty żółwie Żółwie ŻÓŁWIE café Привет";
   const flagged = scanMisspellings(draft, (word) => set.correct(word), set.letters).map(({ start, end }) => draft.slice(start, end));
   assert.deepEqual(flagged, ["chekc", "koty", "żółwie", "Żółwie", "ŻÓŁWIE"]);
 });
 
-test("the worker checks installed system dictionaries and reports missing ones", async (t) => {
-  useDicPath(t, await install(t, { "pl_TEST.aff": polish.aff, "pl_TEST.dic": polish.dic }));
-  const worker = await loadSpellWorker(["en-US", "pl_TEST", "xx_MISSING"]);
+test("the worker checks the dictionaries it can load and says why it skipped the others", async (t) => {
+  useDicPath(t, await install(t, { "pl_TEST.aff": polish.aff, "pl_TEST.dic": polish.dic, "hi_TEST.aff": "SET ISCII-DEVANAGARI\n", "hi_TEST.dic": "0\n" }));
+  const worker = await loadSpellWorker(["en-US", "pl_TEST", "xx_MISSING", "hi_TEST"]);
   t.after(() => worker.dispose());
-  assert.deepEqual(worker.missing, ["xx_MISSING"]);
+  assert.deepEqual(worker.skipped, [
+    { id: "xx_MISSING", reason: "Not installed" },
+    { id: "hi_TEST", reason: "Unsupported dictionary encoding: ISCII-DEVANAGARI" },
+  ]);
+  assert.deepEqual((await worker.scan("chekc", { words: [] })).ranges, [{ start: 0, end: 5 }]);
   assert.deepEqual((await worker.scan("żółwy żółwie", { words: [] })).ranges, [{ start: 6, end: 12 }]);
   assert.deepEqual((await worker.scan("żółwy żółwie", { words: ["żółwie"] })).ranges, []);
-  await assert.rejects(loadSpellWorker(["xx_MISSING"]), /dictionary load failed/);
+  await assert.rejects(loadSpellWorker(["xx_MISSING", "hi_TEST"]), /dictionary load failed/);
 });

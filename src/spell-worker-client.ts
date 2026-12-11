@@ -1,4 +1,5 @@
 import { Worker } from "node:worker_threads";
+import type { SkippedDictionary } from "./dictionary.ts";
 import type { PersonalSnapshot } from "./personal-words.ts";
 import type { Range } from "./scan.ts";
 
@@ -7,15 +8,15 @@ export type WorkerRequest =
   | { type: "load"; ids: readonly string[] }
   | { type: "scan"; sample: string; personal: PersonalSnapshot | undefined };
 export type WorkerReply =
-  | { type: "ready"; missing?: readonly string[] }
+  | { type: "ready"; skipped?: readonly SkippedDictionary[] }
   | { type: "load-failed" }
   | { type: "scanned"; result: ScanResult }
   | { type: "scan-failed" };
 
 export type AsyncDictionary = {
   ids: readonly string[];
-  /** Selected dictionaries that are not installed, and so not checked. */
-  missing?: readonly string[];
+  /** Selected dictionaries that could not be loaded, and so are not checked. */
+  skipped?: readonly SkippedDictionary[];
   scan(sample: string, personal: PersonalSnapshot): Promise<ScanResult>;
   dispose(): void;
   /** True once the worker has died. Only a checker with no owner yet needs to be asked. */
@@ -59,7 +60,7 @@ export async function connectSpellWorker(worker: WorkerPort, ids: readonly strin
   let personal: PersonalSnapshot | undefined;
   let loading: ReturnType<typeof deferred<void>> | undefined = deferred<void>();
   let scanning: ReturnType<typeof deferred<ScanResult>> | undefined;
-  let missing: readonly string[] = [];
+  let skipped: readonly SkippedDictionary[] = [];
   const ready = loading.promise;
 
   function stop(error: Error) {
@@ -92,7 +93,7 @@ export async function connectSpellWorker(worker: WorkerPort, ids: readonly strin
       // An outstanding RPC holds the process alive; an idle worker doesn't.
       clearTimeout(deadline);
       worker.unref();
-      missing = reply.missing ?? [];
+      skipped = reply.skipped ?? [];
       loading.resolve();
       loading = undefined;
     } else if (scanning && reply.type !== "ready") {
@@ -122,7 +123,7 @@ export async function connectSpellWorker(worker: WorkerPort, ids: readonly strin
 
   return {
     ids: [...ids],
-    missing,
+    skipped,
     get failed() { return failed; },
     onFailure(listener) { if (!stopped) onFailure = listener; },
     scan(sample, snapshot) {

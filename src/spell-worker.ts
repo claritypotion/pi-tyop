@@ -1,8 +1,7 @@
 import { parentPort } from "node:worker_threads";
-import { isBuiltinDictionaryId, loadDictionaries } from "./dictionary.ts";
+import { loadDictionaries } from "./dictionary.ts";
 import { scanMisspellings } from "./scan.ts";
 import type { WorkerReply, WorkerRequest } from "./spell-worker-client.ts";
-import { findSystemDictionary } from "./system-dictionaries.ts";
 import { cacheVerdicts } from "./verdict-cache.ts";
 import { normalizePersonalWord } from "./word.ts";
 
@@ -16,11 +15,7 @@ let letters: Uint8Array | undefined;
 let dictionaryChecks = 0;
 
 async function load(ids: Extract<WorkerRequest, { type: "load" }>["ids"]) {
-  // A selected system dictionary can be uninstalled; check with the rest.
-  const located = await Promise.all(ids.map(async (id) => isBuiltinDictionaryId(id) || await findSystemDictionary(id) !== undefined));
-  const missing = ids.filter((_, index) => !located[index]);
-  if (missing.length === ids.length) throw new Error("No selected dictionary is installed");
-  const dictionaries = await loadDictionaries(ids.filter((_, index) => located[index]));
+  const { dictionaries, skipped } = await loadDictionaries(ids);
   letters = dictionaries.letters;
   // The worker owns the set and its entire WASM instance lifetime. Terminating
   // the worker also releases its isolate if startup or a scan is interrupted.
@@ -28,7 +23,7 @@ async function load(ids: Extract<WorkerRequest, { type: "load" }>["ids"]) {
     dictionaryChecks++;
     return dictionaries.correct(word);
   });
-  send({ type: "ready", missing });
+  send({ type: "ready", skipped });
 }
 
 port.on("message", (request: WorkerRequest) => {

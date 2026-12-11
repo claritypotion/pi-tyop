@@ -61,26 +61,33 @@ async function readSystemFile(path: string): Promise<Uint8Array> {
 export async function loadDictionary(id: string): Promise<LoadedDictionary> {
   if (isBuiltinDictionaryId(id)) return loadHunspellWasm(wasmDirectory, await readBuiltinDictionaryFiles(id));
   const found = await findSystemDictionary(id);
-  if (!found) throw new Error(`Dictionary not found: ${id}`);
+  if (!found) throw new Error("Not installed");
   const [aff, dic] = await Promise.all([readSystemFile(found.aff), readSystemFile(found.dic)]);
   const { files, letters } = toUtf8Dictionary({ aff, dic });
   return Object.assign(await loadHunspellWasm(wasmDirectory, files), { letters });
 }
 
+export type SkippedDictionary = { id: string; reason: string };
+
+/** Load every pack that can be loaded and say why the others were skipped. Fails only if none loads. */
 export async function loadDictionaries(
   ids: readonly string[],
   load: (id: string) => Promise<LoadedDictionary> = loadDictionary,
-): Promise<DictionarySet> {
+): Promise<{ dictionaries: DictionarySet; skipped: SkippedDictionary[] }> {
   const selected = [...ids];
   if (!selected.every(isDictionaryId)) throw new Error("Unknown dictionary ID");
   if (new Set(selected).size !== selected.length) throw new Error("Duplicate dictionary IDs");
   const dictionaries = new DictionarySet();
-  try {
-    // eslint-disable-next-line no-await-in-loop -- Take ownership of each pack before starting the next load.
-    for (const id of selected) dictionaries.add(id, await load(id));
-    return dictionaries;
-  } catch (error) {
-    dictionaries.dispose();
-    throw error;
+  const skipped: SkippedDictionary[] = [];
+  for (const id of selected) {
+    try {
+      // eslint-disable-next-line no-await-in-loop -- Take ownership of each pack before starting the next load.
+      dictionaries.add(id, await load(id));
+    } catch (error) {
+      skipped.push({ id, reason: error instanceof Error ? error.message : String(error) });
+    }
   }
+  const [first] = skipped;
+  if (first && skipped.length === selected.length) throw new Error(`Could not load ${first.id}: ${first.reason}`);
+  return { dictionaries, skipped };
 }
