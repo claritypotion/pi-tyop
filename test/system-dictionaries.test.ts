@@ -77,7 +77,7 @@ test("reads a legacy-encoded pack as it is, with the encoding for its words, and
   assert.equal(new TextDecoder("utf-8", { fatal: true }).decode(stray.files.aff), "# �\nSET UTF-8\n");
   assert.equal(stray.encoding, undefined);
   // Names Hunspell would read as Latin-1, or whose case tables it has wrong.
-  for (const name of ["ISCII-DEVANAGARI", "ISO8859-16", "utf8", "KOI8-U"]) {
+  for (const name of ["ISCII-DEVANAGARI", "ISO8859-16", "utf8", "KOI8-U", "ISO8859-10"]) {
     assert.throws(() => readDictionary({ aff: latin2(`SET ${name}\n`), dic: latin2("0\n") }), new RegExp(`Unsupported dictionary encoding: ${name}`));
   }
 
