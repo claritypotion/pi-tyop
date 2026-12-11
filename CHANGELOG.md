@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.4
 
 - Load spell dictionaries in the background so Pi can start without waiting. Tyop shows when dictionaries are still loading and leaves restored drafts alone.
 - Keep spell underlines when a compatible extension wraps the editor. If another extension replaces the editor outright, Tyop leaves the draft alone and stops decorating the old editor.
