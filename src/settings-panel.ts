@@ -1,7 +1,7 @@
 import { DynamicBorder, getSettingsListTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, SettingsList, Text, visibleWidth, type SettingItem } from "@earendil-works/pi-tui";
 import { BUILTIN_DICTIONARY_IDS, dictionaryName } from "./dictionary.ts";
-import { dictionaryLabel, type TyopSettings, type TyopSettingsChange, type TyopSettingsUpdate } from "./settings.ts";
+import { dictionaryLabel, NO_KEY, SUGGESTION_KEYS, type TyopSettings, type TyopSettingsChange, type TyopSettingsUpdate } from "./settings.ts";
 
 /** A system dictionary to offer; `note` says where it is, or that it is missing. */
 export type DictionaryChoice = { id: string; note: string };
@@ -22,19 +22,34 @@ function packLabel(id: string): string {
   return name === id || room < 8 ? fit(id, MAX_LABEL_WIDTH) : fit(name, room) + suffix;
 }
 
+const UNAVAILABLE = "Fix tyop.json to edit global settings.";
+const KEY_NOTES = new Map([
+  ["ctrl+.", "Needs a terminal with the Kitty keyboard protocol."],
+  ["alt+.", "On a Mac, the terminal must send Option as Alt."],
+  ["ctrl+q", "Works in most terminals. Pi uses it on Windows."],
+  [NO_KEY, "No key lists suggestions."],
+]);
+
+/** What the key does, where it works, and when a change takes effect. */
+function keyNote(key: string, activeKey: string): string {
+  const note = KEY_NOTES.get(key) ?? "Set in tyop.json.";
+  const reload = key === activeKey ? "" : " Run /reload to apply.";
+  return key === NO_KEY ? note + reload : `Lists suggestions for the misspelled word at the cursor. ${note}${reload}`;
+}
+
 function onOff(enabled: boolean): string {
   return enabled ? "on" : "off";
 }
 
 function toggle(id: string, label: string, enabled: boolean | undefined, description?: string): SettingItem {
-  if (enabled === undefined) return { id, label, currentValue: "unavailable", description: "Fix tyop.json to edit global settings." };
+  if (enabled === undefined) return { id, label, currentValue: "unavailable", description: UNAVAILABLE };
   return { id, label, currentValue: onOff(enabled), values: ["on", "off"], ...(description && { description }) };
 }
 
 export function showSettingsPanel(
   ui: ExtensionContext["ui"], sessionState: () => "on" | "loading" | "off", globalSettings: TyopSettings | undefined,
   setSession: (enabled: boolean) => Promise<void>, updateGlobal: (change: TyopSettingsChange) => Promise<TyopSettingsUpdate | undefined>,
-  systemDictionaries: readonly DictionaryChoice[] = [],
+  systemDictionaries: readonly DictionaryChoice[], activeKey: string,
 ): Promise<void> {
   // Inline dialogs restore draft text with setText(); an overlay avoids resetting
   // editor state if pi-vim opened the panel over a draft via its Ex bridge.
@@ -75,8 +90,14 @@ export function showSettingsPanel(
       id: "dictionaries",
       label: "Dictionaries",
       currentValue: global ? dictionaryLabel(global.dictionaries) : "unavailable",
-      description: global ? "Shared by all projects." : "Fix tyop.json to edit global settings.",
+      description: global ? "Shared by all projects." : UNAVAILABLE,
     };
+    const keyItem: SettingItem = global ? {
+      id: "suggestion-key", label: "Suggestion key", currentValue: global.suggestionKey,
+      // A key written by hand in tyop.json stays in the cycle.
+      values: [...new Set([...SUGGESTION_KEYS, global.suggestionKey, activeKey])],
+      description: keyNote(global.suggestionKey, activeKey),
+    } : { id: "suggestion-key", label: "Suggestion key", currentValue: "unavailable", description: UNAVAILABLE };
     if (global) {
       dictionariesItem.submenu = (_value, back) => {
         resetPackNotes();
@@ -89,13 +110,15 @@ export function showSettingsPanel(
         }, search);
       };
     }
-    const items = [sessionItem, globalItem, dictionariesItem];
+    const items = [sessionItem, globalItem, dictionariesItem, keyItem];
 
     function refreshValues() {
       sessionItem.currentValue = sessionState();
       if (!global) return;
       globalItem.currentValue = onOff(global.enabled);
       dictionariesItem.currentValue = dictionaryLabel(global.dictionaries);
+      keyItem.currentValue = global.suggestionKey;
+      keyItem.description = keyNote(global.suggestionKey, activeKey);
       for (const [id, item] of packItems) item.currentValue = onOff(global.dictionaries.includes(id));
     }
 
@@ -154,6 +177,7 @@ export function showSettingsPanel(
       // become ready (or failed) since the last frame.
       if (id === "session-enabled") commit(() => setSession(sessionState() === "off")).catch(reportError);
       else if (id === "global-enabled" && global) commitGlobal({ kind: "enabled", enabled });
+      else if (id === "suggestion-key" && global) commitGlobal({ kind: "suggestion-key", key: value });
     }, () => {
       if (disposed) return;
       dispose();

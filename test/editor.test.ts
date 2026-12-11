@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { stripVTControlCharacters } from "node:util";
 import { CustomEditor } from "@earendil-works/pi-coding-agent";
 import { installUnderline } from "../src/editor.ts";
-import { paintRow } from "../src/paint.ts";
+import { paintBorderList, paintRow } from "../src/paint.ts";
 import { scanMisspellings, MAX_DRAFT_UNITS } from "../src/scan.ts";
 import { createLatestScan } from "../src/spell-render-state.ts";
 
@@ -108,6 +109,10 @@ test("defers only the word touching the insert cursor and repaints on mode or cu
   assert.equal(row(), `${u("chekc")} erorr `); // stock Pi acts like Insert
   col = 12;
   assert.equal(row(), `${u("chekc")} ${u("erorr")} `);
+  col = 2; // stock Pi: a word the cursor moved into keeps its mark
+  assert.equal(row(), `${u("chekc")} ${u("erorr")} `);
+  col = 5;
+  assert.equal(row(), `chekc ${u("erorr")} `);
   mode = "insert";
   col = 2;
   assert.equal(row(), `chekc ${u("erorr")} `);
@@ -131,6 +136,7 @@ test("an insert cursor at a wrap boundary suppresses both fragments of the activ
     lastWidth: 3,
     getPaddingX: () => 0,
     getLines: () => ["chekc ", "teh"],
+    getMode: () => "insert",
     getCursor: () => ({ line: 0, col }),
     buildVisualLineMap: () => [
       { logicalLine: 0, startCol: 0, length: 3 },
@@ -485,4 +491,26 @@ test("oversized uncollapsed drafts do not trigger additional wrapping or checks"
   await idle();
   assert.equal(layouts, 0);
   assert.equal(lookups, 0);
+});
+
+
+test("a list is written into a plain border, keeping its width and color, and never over other content", () => {
+  const items = ["check", "cheek", "chalk"].map((text) => ({ text, width: text.length }));
+  const dim = "\x1b[38;5;240m";
+  const row = (width: number) => `${dim}${"─".repeat(width)}\x1b[39m`;
+
+  const painted = paintBorderList(row(30), items, 1);
+  assert.equal(painted, `${dim}── \x1b[39mcheck  \x1b[7mcheek\x1b[27m  chalk${dim} ${"─".repeat(7)}\x1b[39m`);
+  assert.equal(stripVTControlCharacters(painted).length, 30);
+  assert.equal(stripVTControlCharacters(paintBorderList(row(19), items, -1)), "── check  cheek ───");
+  assert.equal(stripVTControlCharacters(paintBorderList(row(19), items, 2)), "── cheek  chalk ───", "the selected item stays in view");
+  assert.equal(stripVTControlCharacters(paintBorderList(row(11), items, 2)), "── chalk ──");
+  assert.equal(stripVTControlCharacters(paintBorderList(row(10), items, 0)), "── check ─");
+  assert.equal(paintBorderList(row(9), items, 0), row(9), "no room");
+  assert.equal(paintBorderList(row(30), [], -1), row(30));
+  for (const taken of [`${dim}─── ↑ 3 more ${"─".repeat(17)}\x1b[39m`, `${dim}${"─".repeat(22)} INSERT ─\x1b[39m`, "plain text", `\x1b]0;title\x07${"─".repeat(30)}`]) {
+    assert.equal(paintBorderList(taken, items, 0), taken);
+  }
+  const wide = [{ text: "日本", width: 4 }, { text: "語", width: 2 }];
+  assert.equal(stripVTControlCharacters(paintBorderList("─".repeat(14), wide, -1)), "── 日本  語 ──");
 });

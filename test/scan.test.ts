@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MAX_DRAFT_UNITS, MAX_RANGES, retainRanges, scanMisspellings } from "../src/scan.ts";
+import { MAX_DRAFT_UNITS, MAX_RANGES, misspellingAt, retainRanges, scanMisspellings } from "../src/scan.ts";
 
 const rejectAll = () => false;
 const scanAll = (text: string) => scanMisspellings(text, rejectAll);
@@ -132,4 +132,17 @@ test("checks non-ASCII words only when every letter belongs to an active pack", 
   const ranges = scanMisspellings(draft, (word) => { checked.push(word); return false; }, letters);
   assert.deepEqual(checked, ["Größe", "Café", "l'été"]);
   assert.deepEqual(ranges.map(({ start, end }) => draft.slice(start, end)), ["Größe", "Cafe\u0301", "l’été"]);
+});
+
+test("the misspelling at an offset follows the scanner's rules and returns the spelling that was looked up", () => {
+  const draft = "teh `teh` don’t _wrng_";
+  const at = (offset: number) => misspellingAt(draft, offset, (word) => word === "teh", undefined);
+  assert.equal(at(0), undefined, "accepted");
+  assert.equal(at(6), undefined, "inline code");
+  assert.deepEqual(at(10), { word: "don't", start: 10, end: 15 });
+  assert.deepEqual(at(15), { word: "don't", start: 10, end: 15 }, "the cursor just after the word");
+  assert.equal(at(16), undefined, "emphasis markers are not part of the word");
+  assert.deepEqual(at(17), { word: "wrng", start: 17, end: 21 });
+  assert.equal(at(99), undefined);
+  assert.equal(misspellingAt("/tyop add wrng", 12, rejectAll, undefined), undefined, "commands are not prose");
 });

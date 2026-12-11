@@ -67,3 +67,55 @@ export function paintRow(row: string, expectedPrefix: string, ranges: readonly R
   }
   return plain.startsWith(expectedPrefix) && !/[^ ]/.test(plain.slice(expectedPrefix.length)) ? result : row;
 }
+
+// Pi 1.8 draws the editor's top and bottom border as this character repeated to the full width.
+const BORDER = "─";
+const SELECTED = "\x1b[7m";
+const RESET_SELECTED = "\x1b[27m";
+const DEFAULT_COLOR = "\x1b[39m";
+
+function escapesAt(row: string, from: number): string | undefined {
+  let raw = from;
+  while (raw < row.length && control.test(row.charAt(raw))) {
+    escapes.lastIndex = raw;
+    const escape = escapes.exec(row)?.[0];
+    if (!escape) return undefined;
+    raw += escape.length;
+  }
+  return row.slice(from, raw);
+}
+
+/**
+ * Write a list into a plain border row, keeping its width and color. The item at `selected` is
+ * highlighted. A border that already says something (a scroll count, a status, a mode) is left alone.
+ */
+export function paintBorderList(row: string, items: readonly { text: string; width: number }[], selected: number): string {
+  const before = escapesAt(row, 0);
+  if (before === undefined) return row;
+  let end = before.length;
+  while (row.startsWith(BORDER, end)) end += BORDER.length;
+  const width = (end - before.length) / BORDER.length;
+  const after = escapesAt(row, end);
+  if (after === undefined || end + after.length !== row.length) return row;
+
+  const lead = BORDER.repeat(2);
+  const gap = 2;
+  // Two border cells and a space on the left; a space and at least one border cell on the right.
+  const room = width - lead.length - 3;
+  // Show the items from the first one, or from later if that is what it takes to keep the selected one.
+  for (let first = 0; first < items.length; first++) {
+    let used = 0;
+    let last = first;
+    for (; last < items.length; last++) {
+      const next = used + (items[last]?.width ?? 0) + (last > first ? gap : 0);
+      if (next > room) break;
+      used = next;
+    }
+    if (last === first) return row;
+    if (selected >= last) continue;
+    const list = items.slice(first, last).map(({ text }, index) =>
+      first + index === selected ? SELECTED + text + RESET_SELECTED : text).join(" ".repeat(gap));
+    return `${before}${lead} ${DEFAULT_COLOR}${list}${before} ${BORDER.repeat(room - used + 1)}${after}`;
+  }
+  return row;
+}

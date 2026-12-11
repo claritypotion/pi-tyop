@@ -24,11 +24,13 @@ ROOT = Path(__file__).resolve().parents[1]
 DOWN = b"\x1b[B"
 # CSI-u keeps Esc separate from a following slash command.
 ESC = b"\x1b[27u"
+FIX = b"\x1b[46;5u"  # ctrl+. as the Kitty keyboard protocol sends it
 TERMINAL_STYLING = re.compile(rb"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 ROOT_ROWS = (
     b"Session spell checking",
     b"Global spell checking",
     b"Dictionaries",
+    b"Suggestion key",
 )
 DICTIONARY_ROWS = (b"US English (en-US)", b"British English (en-GB)")
 ROW = re.compile(rb"(?m)^\r* *(?:" + "→ ".encode() + rb")?(\S[^\r\n]*?) {2,}(\S[^\r\n]*?) *\r*$")
@@ -199,7 +201,7 @@ def run(work, dialect=None, *, vim_first=False, restored_draft=False, saved_defa
         assert tuple(label for label, _ in rows) == ROOT_ROWS, panel
         assert b"Changes apply immediately" not in panel, panel
         if values:
-            assert tuple(value for _, value in rows) == values, panel
+            assert tuple(value for _, value in rows) == (*values, b"ctrl+."), panel
 
     def open_dictionaries(*values):
         send(DOWN * 2 + b"\r")
@@ -223,7 +225,7 @@ def run(work, dialect=None, *, vim_first=False, restored_draft=False, saved_defa
         # Pi can coalesce consecutive notifications. Always wait for the row
         # change and verify the full contents of Tyop's settings file.
         expect_row(label, value, output)
-        expected = {"enabled": enabled, "dictionaries": dictionaries}
+        expected = {"enabled": enabled, "dictionaries": dictionaries, "suggestionKey": "ctrl+."}
         deadline = time.monotonic() + 10
         actual = None
         while time.monotonic() < deadline:
@@ -390,6 +392,40 @@ def run(work, dialect=None, *, vim_first=False, restored_draft=False, saved_defa
         expect(undercurled(b"chekc"))
         send(b"\x15Please fix this erorr.")  # ctrl+u: clear current line
         expect(undercurled(b"erorr"))
+        # The fix key replaces the word at the cursor in place; repeats cycle back to the original.
+        send(b"\x15Please chekc")
+        expect(b"Please chekc")
+        send(FIX)  # First the suggestions, in the editor's top border.
+        expect(b"check  cheek")
+        send(FIX)
+        expect(b"Please check")
+        send(FIX)
+        expect(b"Please cheek")
+        send(FIX)
+        expect(b"Please chekc")
+        send(b" " + FIX)  # Off the word: nothing to fix.
+        expect(undercurled(b"chekc"))
+        if vim:
+            send(b"\x15Please chekc")
+            expect(b"Please chekc")
+            send(b"\x1b")
+            expect(b"NORMAL")
+            send(FIX)
+            expect(b"check  cheek")
+            send(FIX)
+            expect(b"Please check")
+            send(FIX)
+            expect(b"Please cheek")
+            send(b"x")  # The cursor is on the word's last letter, not after it.
+            expect(b"Please chee")
+            send(b"u")
+            expect(b"Please cheek")
+            send(b"u")  # Vim's undo takes back one fix at a time.
+            expect(b"Please check")
+            send(b"u")
+            expect(b"Please \x1b[4:3m\x1b[58:2::255:85:85mchek")
+            send(b"A")
+            expect(b"INSERT")
         send(b"\x15/tyop off\r")
         expect(b"Spell underlines off")
         send(b"/smoke-draft\r")
@@ -461,6 +497,21 @@ def run(work, dialect=None, *, vim_first=False, restored_draft=False, saved_defa
         send(b"\x15/tyop remove qzsavedword\r")
         expect(b"Removed qzsavedword from your personal word list")
         assert word_file.read_text() == ""
+        # A key picked in /tyop is saved, and takes over after /reload.
+        send(b"\x15/tyop\r")
+        expect(b"Suggestion key")
+        send(DOWN * 3 + b" ")
+        expect(b"Suggestion key saved. Run /reload to use it.")
+        assert json.loads(global_defaults.read_text())["suggestionKey"] == "alt+."
+        send(ESC)
+        send(b"/reload\r")
+        expect(b"Reloaded")
+        send(b"/tyop on\r")
+        expect(b"Spell underlines on")
+        send(b"Please chekc")
+        expect(b"Please chekc")
+        send(b"\x1b.")  # alt+.
+        expect(b"check  cheek")
         log = session.read_bytes()
         assert b"smoke:checkpoint" in log, "expected fixture entries written to the session"
         assert b"qztempword" not in log, log

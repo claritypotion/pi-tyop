@@ -1,5 +1,5 @@
 import { paintRow } from "./paint.ts";
-import { projectRanges, type VisualRow } from "./project-ranges.ts";
+import { projectRanges, type Typing, type VisualRow } from "./project-ranges.ts";
 import { MAX_DRAFT_UNITS, mayContainPasteMarker, type Range } from "./scan.ts";
 import { createLatestScan, matchesPrefix, sameKey, snapshotDraft, type DraftSnapshot, type ScanKey, type ScanTarget } from "./spell-render-state.ts";
 
@@ -22,14 +22,22 @@ type RenderOptions = {
   stillCurrent?(): boolean;
   /** Report each kind once per attachment, without including editor contents. */
   onDiagnostic?(issue: RenderIssue): void;
+  /** Rewrite the top border row for this draft and cursor, or return it unchanged. */
+  border?(row: string, lines: readonly string[], cursor: { line: number; col: number }): string;
   /** Benchmark only: elapsed time projecting/painting ranges, including map construction on a miss. */
   onPaintTiming?(this: void, elapsedMs: number): void;
 };
 
 type UnderlineAttachment = { reset(): void; detach(): void };
 
+/** Whether the cursor sits between characters, as when typing. `mode` is pi-vim's; stock Pi has none and always types. */
+export function isTyping(mode: string | undefined): boolean {
+  return mode === undefined || mode === "insert" || mode === "replace";
+}
+
 // Pi's private map wraps the whole buffer, not just the scanned prefix.
-const MAX_LAYOUT_UNITS = 4 * MAX_DRAFT_UNITS;
+// Longer drafts are neither decorated nor offered fixes.
+export const MAX_LAYOUT_UNITS = 4 * MAX_DRAFT_UNITS;
 
 function intAtLeast(value: number | undefined, minimum: number): value is number {
   return value !== undefined && Number.isInteger(value) && value >= minimum;
@@ -131,20 +139,21 @@ export function installUnderline(
         const { sample, starts } = current;
         const target = { sample, revision: getDictionaryRevision(), scan: check };
 
-        let editingOffset: number | undefined;
+        let typing: Typing | undefined;
         const mode = editor.getMode?.();
-        if (mode === undefined || mode === "insert" || mode === "replace") {
+        if (isTyping(mode)) {
           const cursor = editor.getCursor?.();
           const lineStart = cursor && starts[cursor.line];
-          if (lineStart !== undefined && cursor) editingOffset = lineStart + cursor.col;
+          // Stock Pi has no mode to step back into, so a word the cursor moved into keeps its mark.
+          if (lineStart !== undefined && cursor) typing = { offset: lineStart + cursor.col, inside: mode !== undefined };
         }
 
         const viewport = { width, lastWidth, scrollOffset, count };
         const paint = (ranges: readonly Range[]): readonly string[] => {
           if (!ranges.length) return rows;
-          if (!timePaint) return paintMarks(current, rows, ranges, viewport, editingOffset);
+          if (!timePaint) return paintMarks(current, rows, ranges, viewport, typing);
           const start = performance.now();
-          try { return paintMarks(current, rows, ranges, viewport, editingOffset); }
+          try { return paintMarks(current, rows, ranges, viewport, typing); }
           finally { try { timePaint(performance.now() - start); } catch { /* Benchmark must not break rendering. */ } }
         };
         let painted: readonly string[] = rows;
@@ -168,7 +177,11 @@ export function installUnderline(
         provisional = scan.rangesFor(target, { readCurrent, complete });
         painted = paint(provisional);
         if (inline) complete(...inline);
-        return painted;
+        // Keep `painted` as it is: a completed scan compares its rows against it.
+        const top = painted[0];
+        const cursor = options.border && editor.getCursor?.();
+        const border = top !== undefined && cursor ? options.border?.(top, current.lines, cursor) : top;
+        return border === top || border === undefined ? painted : [border, ...painted.slice(1)];
       } catch {
         unsupported();
         return rows;
@@ -177,7 +190,7 @@ export function installUnderline(
 
     function paintMarks(current: DraftSnapshot, rows: readonly string[], ranges: readonly Range[],
       { width, lastWidth, scrollOffset, count }: { width: number; lastWidth: number; scrollOffset: number; count: number },
-      editingOffset: number | undefined,
+      typing: Typing | undefined,
     ): readonly string[] {
       const { lines, starts } = current;
       let layout = mapped?.width === lastWidth && mapped.prefix.length === starts.length && matchesPrefix(mapped.prefix, lines)
@@ -197,7 +210,7 @@ export function installUnderline(
         return rows;
       }
       const padding = Math.min(paddingX, Math.max(0, Math.floor((width - 1) / 2)));
-      const projected = projectRanges(lines, starts, ranges, layout, { offset: scrollOffset, count }, padding, editingOffset);
+      const projected = projectRanges(lines, starts, ranges, layout, { offset: scrollOffset, count }, padding, typing);
       if (!projected) {
         unsupported();
         return rows;

@@ -3,9 +3,12 @@ import { BUILTIN_DICTIONARY_IDS, DEFAULT_DICTIONARY_IDS, dictionaryName, isBuilt
 export type TyopSettings = {
   enabled: boolean;
   dictionaries: readonly string[];
+  /** The Pi key that lists suggestions for the word at the cursor, or `NO_KEY`. */
+  suggestionKey: string;
 };
 export type TyopSettingsChange =
   | { kind: "enabled"; enabled: boolean }
+  | { kind: "suggestion-key"; key: string }
   | { kind: "dictionary"; id: string; enabled: boolean };
 
 export type TyopSettingsUpdate = {
@@ -13,7 +16,13 @@ export type TyopSettingsUpdate = {
   status: "saved" | "unchanged" | "last-dictionary";
 };
 
-export const DEFAULT_TYOP_SETTINGS: TyopSettings = { enabled: false, dictionaries: DEFAULT_DICTIONARY_IDS };
+export const NO_KEY = "off";
+/** Keys the settings panel offers. Any other Pi key can be written in tyop.json. */
+export const SUGGESTION_KEYS: readonly string[] = ["ctrl+.", "alt+.", "ctrl+q", NO_KEY];
+// Pi's key format, in any case: modifiers joined by "+", then a named key (f2, pageUp) or one symbol.
+const KEY = /^(?:(?:ctrl|alt|shift|super)\+)*(?:[a-z0-9]+|[^\sa-z0-9])$/i;
+
+export const DEFAULT_TYOP_SETTINGS: TyopSettings = { enabled: false, dictionaries: DEFAULT_DICTIONARY_IDS, suggestionKey: "ctrl+." };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -25,20 +34,29 @@ export function parseTyopSettings(value: unknown): TyopSettings {
   if (value === undefined) return defaults;
   if (!isRecord(value)) throw new Error("tyop must be an object");
 
-  const { enabled, dictionaries } = value;
+  const { enabled, dictionaries, suggestionKey } = value;
   if (enabled !== undefined && typeof enabled !== "boolean") throw new Error("tyop.enabled must be true or false");
-  if (dictionaries === undefined) return { ...defaults, enabled: enabled ?? defaults.enabled };
+  if (suggestionKey !== undefined && (typeof suggestionKey !== "string" || !KEY.test(suggestionKey))) {
+    throw new Error(`tyop.suggestionKey must be a Pi key such as ctrl+. or alt+c, or "${NO_KEY}"`);
+  }
+  // Pi matches keys in any case; one spelling keeps comparisons simple.
+  const rest = { enabled: enabled ?? defaults.enabled, suggestionKey: suggestionKey?.toLowerCase() ?? defaults.suggestionKey };
+  if (dictionaries === undefined) return { ...rest, dictionaries: defaults.dictionaries };
   const ids: unknown[] = Array.isArray(dictionaries) ? [...dictionaries] : [];
   if (ids.length === 0 || !ids.every(isDictionaryId) || new Set(ids).size !== ids.length) {
     throw new Error("tyop.dictionaries must list dictionary names such as en-US, en-GB or de_DE, without duplicates");
   }
-  return { enabled: enabled ?? defaults.enabled, dictionaries: ids };
+  return { ...rest, dictionaries: ids };
 }
 
 export function applySettingsChange(settings: TyopSettings, change: TyopSettingsChange): TyopSettingsUpdate {
   if (change.kind === "enabled") {
     if (settings.enabled === change.enabled) return { settings, status: "unchanged" };
     return { settings: { ...settings, enabled: change.enabled }, status: "saved" };
+  }
+  if (change.kind === "suggestion-key") {
+    if (settings.suggestionKey === change.key) return { settings, status: "unchanged" };
+    return { settings: { ...settings, suggestionKey: change.key }, status: "saved" };
   }
   const selected = new Set(settings.dictionaries);
   if (selected.has(change.id) === change.enabled) return { settings, status: "unchanged" };

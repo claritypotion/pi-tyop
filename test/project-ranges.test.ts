@@ -18,9 +18,16 @@ test("projects clipped UTF-16 ranges onto wrapped rows in the viewport", () => {
   ]);
 });
 
+const project = (offset: number, inside: boolean) =>
+  projectRanges(lines, starts, ranges, layout, { offset: 0, count: 2 }, 0, { offset, inside });
+
 test("suppresses the active range across wrap fragments", () => {
-  assert.deepEqual(projectRanges(lines, starts, ranges, layout, { offset: 0, count: 2 }, 0, 6), [
-    { visibleIndex: 1, text: "kc erorr", spans: [{ start: 3, end: 8 }] },
+  const rest = [{ visibleIndex: 1, text: "kc erorr", spans: [{ start: 3, end: 8 }] }];
+  assert.deepEqual(project(6, true), rest);
+  assert.deepEqual(project(8, false), rest);
+  assert.deepEqual(project(6, false), [
+    { visibleIndex: 0, text: "🧪 che", spans: [{ start: 3, end: 6 }] },
+    { visibleIndex: 1, text: "kc erorr", spans: [{ start: 0, end: 2 }, { start: 3, end: 8 }] },
   ]);
 });
 

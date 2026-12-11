@@ -1,4 +1,7 @@
-type Pack = { correct(word: string): boolean; dispose?(): void; letters?: Uint8Array };
+type Pack = { correct(word: string): boolean; suggest(word: string): string[]; dispose?(): void; letters?: Uint8Array };
+
+/** How many replacements one word is offered. */
+const MAX_SUGGESTIONS = 5;
 
 /** Owns the selected language packs and checks them in preference order. */
 export class DictionarySet {
@@ -37,5 +40,18 @@ export class DictionarySet {
       if (dictionary.correct(word)) return true;
     }
     return false;
+  }
+
+  /** Replacements for a rejected word: each pack's best first, taking turns in preference order, without repeats. */
+  suggest(word: string): string[] {
+    const lists = [...this.#packs.values()].map((pack) => pack.suggest(word));
+    const merged = new Set<string>();
+    for (let rank = 0; merged.size < MAX_SUGGESTIONS && lists.some((list) => rank < list.length); rank++) {
+      for (const list of lists) {
+        const candidate = list[rank];
+        if (candidate !== undefined && merged.size < MAX_SUGGESTIONS) merged.add(candidate);
+      }
+    }
+    return [...merged];
   }
 }

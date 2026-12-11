@@ -2,7 +2,7 @@ import { DEFAULT_DICTIONARY_IDS, type SkippedDictionary } from "./dictionary.ts"
 import type { PersonalWordEdit } from "./personal-word-file.ts";
 import type { PersonalWords } from "./personal-words.ts";
 import type { Range } from "./scan.ts";
-import type { AsyncDictionary } from "./spell-worker-client.ts";
+import type { AsyncDictionary, Suggestion } from "./spell-worker-client.ts";
 
 type WordLists = Pick<PersonalWords, "snapshot" | "revision" | "reloadSaved" | "editSession" | "editSaved" | "waitForSavedEdits">;
 type Activation = {
@@ -70,6 +70,11 @@ export class SpellSession {
     return this.active ? this.#scan : undefined;
   }
 
+  /** Looks up the misspelling at an offset of the sample, with its replacements. */
+  get suggester(): ((sample: string, offset: number) => Promise<Suggestion | undefined>) | undefined {
+    return this.active ? this.#suggest : undefined;
+  }
+
   get checkerVersion(): number {
     return this.#activationVersion + this.#personal.revision;
   }
@@ -79,6 +84,9 @@ export class SpellSession {
     if (!dictionaries) return [];
     return (await dictionaries.scan(sample, this.#personal.snapshot())).ranges;
   };
+
+  #suggest = async (sample: string, offset: number): Promise<Suggestion | undefined> =>
+    this.#dictionaries?.suggest(sample, offset, this.#personal.snapshot());
 
   #cancelRequest(next?: Request): void {
     const request = this.#request;

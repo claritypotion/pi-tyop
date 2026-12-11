@@ -25,9 +25,9 @@ test("absent storage uses defaults; writes contain only Tyop settings", async (t
   assert.deepEqual(await readdir(root), []);
 
   assert.deepEqual(await updateSettingsFile(path, disableGb), {
-    settings: { enabled: false, dictionaries: ["en-US"] }, status: "saved",
+    settings: { ...DEFAULT_TYOP_SETTINGS, dictionaries: ["en-US"] }, status: "saved",
   });
-  const expected = { enabled: true, dictionaries: ["en-US"] };
+  const expected = { ...DEFAULT_TYOP_SETTINGS, enabled: true, dictionaries: ["en-US"] };
   assert.deepEqual(await updateSettingsFile(path, enable), { settings: expected, status: "saved" });
   assert.deepEqual(await updateSettingsFile(path, enable), { settings: expected, status: "unchanged" });
   assert.deepEqual(await readSettingsFile(path), expected);
@@ -38,7 +38,7 @@ test("absent storage uses defaults; writes contain only Tyop settings", async (t
 
 test("reads settings with a UTF-8 BOM and writes JSON without it", async (t) => {
   const path = join(await fixture(t), "settings.json");
-  const initial = { enabled: false, dictionaries: ["en-US"] };
+  const initial = { ...DEFAULT_TYOP_SETTINGS, dictionaries: ["en-US"] };
   const original = `\uFEFF${JSON.stringify(initial)}\n`;
   await writeFile(path, original);
 
@@ -61,7 +61,7 @@ test("independent processes update different preferences without losing either e
   `;
   await Promise.all([enable, disableGb].map((change) =>
     exec(process.execPath, ["--input-type=module", "--eval", script, path, JSON.stringify(change)])));
-  assert.deepEqual(await readSettingsFile(path), { enabled: true, dictionaries: ["en-US"] });
+  assert.deepEqual(await readSettingsFile(path), { ...DEFAULT_TYOP_SETTINGS, enabled: true, dictionaries: ["en-US"] });
   assert.deepEqual(await readdir(root), ["tyop.json"]);
 });
 
