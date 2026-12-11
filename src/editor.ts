@@ -1,7 +1,7 @@
 import { paintRow } from "./paint.ts";
 import { projectRanges, type VisualRow } from "./project-ranges.ts";
 import { MAX_DRAFT_UNITS, type Range } from "./scan.ts";
-import { createLatestScan, matchesPrefix, sameKey, snapshotDraft, type DraftSnapshot, type ScanTarget } from "./spell-render-state.ts";
+import { createLatestScan, matchesPrefix, sameKey, snapshotDraft, type DraftSnapshot, type ScanKey, type ScanTarget } from "./spell-render-state.ts";
 
 type Layout = {
   getLines(): string[];
@@ -145,19 +145,25 @@ export function installUnderline(
           finally { try { timePaint(performance.now() - start); } catch { /* Benchmark must not break rendering. */ } }
         };
         let painted: readonly string[] = rows;
-        const provisional = scan.rangesFor(target, {
-          readCurrent,
-          complete(key, ranges, failed) {
-            try {
-              if (failed) diagnostic("scanner-failure");
-              if (!options || (sameKey(target, key) && equalRanges(provisional, ranges))) return;
-              // Do not compare old rendered rows against potentially changed paste geometry.
-              if (!sameKey(target, key) || draft !== current || prefixMayContainPaste(current)
-                || differs(painted, paint(ranges))) options.requestRender();
-            } catch { unsupported(); }
-          },
-        });
+        let provisional: readonly Range[] | undefined;
+        let inline: [ScanKey, readonly Range[], boolean] | undefined;
+        const complete = (key: ScanKey, ranges: readonly Range[], failed: boolean) => {
+          if (provisional === undefined) {
+            // Inline replies must wait until there's a painted frame to compare against.
+            inline = [key, ranges, failed];
+            return;
+          }
+          try {
+            if (failed) diagnostic("scanner-failure");
+            if (!options || (sameKey(target, key) && equalRanges(provisional, ranges))) return;
+            // Do not compare old rendered rows against potentially changed paste geometry.
+            if (!sameKey(target, key) || draft !== current || prefixMayContainPaste(current)
+              || differs(painted, paint(ranges))) options.requestRender();
+          } catch { unsupported(); }
+        };
+        provisional = scan.rangesFor(target, { readCurrent, complete });
         painted = paint(provisional);
+        if (inline) complete(...inline);
         return painted;
       } catch {
         unsupported();
