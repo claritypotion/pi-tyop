@@ -23,7 +23,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-for (const state of ["disposed before success", "disposed before failure", "still open"] as const) {
+for (const state of ["disposed before success", "disposed before failure", "still open", "startup loading"] as const) {
   test(`inline settings panel defers Esc during an action: ${state}`, async () => {
     initTheme("dark");
     const action = deferred<void>();
@@ -43,21 +43,27 @@ for (const state of ["disposed before success", "disposed before failure", "stil
         const savedDraft = draft;
         panel = await factory(
           { requestRender: () => renders++ } as unknown as Parameters<Factory>[0],
-          {} as Parameters<Factory>[1], getKeybindings() as Parameters<Factory>[2],
+          { fg: (_color: string, text: string) => text } as Parameters<Factory>[1], getKeybindings() as Parameters<Factory>[2],
           () => { closes++; draft = savedDraft; closed.resolve(); },
         );
         return closed.promise; // Pi doesn't settle custom() on session switch.
       },
     } as unknown as UI;
     /* oxlint-enable typescript/no-unsafe-type-assertion, typescript/no-unsafe-class-instance-assignment */
-    const open = showSettingsPanel(ui, () => false, undefined, () => { changes++; return action.promise; }, async () => undefined);
+    const loading = state === "startup loading";
+    const open = showSettingsPanel(ui, () => loading ? "loading" : "off", undefined, (enabled) => {
+      assert.equal(enabled, !loading, "toggling during startup loading cancels enablement");
+      changes++;
+      return action.promise;
+    }, async () => undefined);
     await Promise.resolve();
     assert.ok(panel?.handleInput && panel.dispose);
+    if (loading) assert.ok(panel.render(80).map(stripVTControlCharacters).some((line) => /Session spell checking\s+loading$/.test(line)));
     panel.handleInput(" ");
     panel.handleInput("\u001B");
     assert.equal(changes, 1);
     assert.equal(closes, 0, "Esc is deferred while the action is pending");
-    const disposed = state !== "still open";
+    const disposed = state === "disposed before success" || state === "disposed before failure";
     if (disposed) {
       panel.dispose();
       draft = "new session's draft";

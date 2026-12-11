@@ -56,6 +56,14 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
         return "unsupported-editor";
       }
     },
+    checkAttachment(ui: UI): "ready" | "editor-replaced" | "unsupported-editor" {
+      try {
+        if (!factory || ui.getEditorComponent() !== factory) return "editor-replaced";
+        return attachment ? "ready" : "unsupported-editor";
+      } catch {
+        return "unsupported-editor";
+      }
+    },
     redraw() {
       requestRender?.();
     },
