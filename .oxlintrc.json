@@ -1,5 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["unicorn", "typescript", "oxc", "import"],
   "categories": {
     "correctness": "error",
     "suspicious": "error",
@@ -12,6 +13,7 @@
     "eslint/no-console": "error",
     "eslint/no-param-reassign": "error",
     "eslint/no-throw-literal": "error",
+    "import/no-cycle": "error",
     "typescript/ban-ts-comment": "error",
     "typescript/consistent-type-imports": "error",
     "typescript/no-explicit-any": "error",
@@ -43,6 +45,50 @@
           "checkThenables": true,
           "allowForKnownSafeCalls": [{ "from": "package", "package": "node:test", "name": "test" }]
         }]
+      }
+    },
+    {
+      "files": ["src/**"],
+      "rules": {
+        "eslint/no-restricted-imports": ["error", { "patterns": [
+          { "group": ["node:fs", "node:fs/promises"], "message": "Only the file and dictionary modules touch the file system. Settings and word lists go through src/text-file.ts." },
+          { "group": ["@earendil-works/*", "@earendil-works/*/**"], "message": "Pi's API stays in extension.ts, pi-editor-host.ts and settings-panel.ts." }
+        ] }]
+      }
+    },
+    {
+      "files": ["src/extension.ts", "src/pi-editor-host.ts", "src/settings-panel.ts"],
+      "rules": {
+        "eslint/no-restricted-imports": ["error", { "patterns": [
+          { "group": ["node:fs", "node:fs/promises"], "message": "Only the file and dictionary modules touch the file system. Settings and word lists go through src/text-file.ts." }
+        ] }]
+      }
+    },
+    {
+      "files": ["src/text-file.ts", "src/file-lock.ts", "src/dictionary.ts", "src/hunspell-wasm.ts", "src/spell-worker-bootstrap.mjs"],
+      "rules": {
+        "eslint/no-restricted-imports": ["error", { "patterns": [
+          { "group": ["@earendil-works/*", "@earendil-works/*/**"], "message": "Pi's API stays in extension.ts, pi-editor-host.ts and settings-panel.ts." }
+        ] }]
+      }
+    },
+    {
+      "files": ["src/word.ts", "src/scan.ts", "src/verdict-cache.ts", "src/paint.ts", "src/project-ranges.ts", "src/spell-render-state.ts", "src/settings.ts"],
+      "rules": {
+        "eslint/no-restricted-imports": ["error", { "patterns": [
+          { "group": ["node:*", "node:*/**"], "message": "This module is pure logic: no Node or Pi APIs." },
+          { "group": ["@earendil-works/*", "@earendil-works/*/**"], "message": "Pi's API stays in extension.ts, pi-editor-host.ts and settings-panel.ts." }
+        ] }]
+      }
+    },
+    {
+      "files": ["src/spell-worker.ts"],
+      "rules": {
+        "eslint/no-restricted-imports": ["error", { "patterns": [
+          { "group": ["node:fs", "node:fs/promises"], "message": "Only the file and dictionary modules touch the file system. Settings and word lists go through src/text-file.ts." },
+          { "group": ["@earendil-works/*", "@earendil-works/*/**"], "message": "Pi's API stays in extension.ts, pi-editor-host.ts and settings-panel.ts." },
+          { "group": ["./personal-word*.ts", "./settings*.ts", "./text-file.ts", "./file-lock.ts"], "allowTypeImports": true, "message": "The worker only checks words; it has no file access." }
+        ] }]
       }
     }
   ]
