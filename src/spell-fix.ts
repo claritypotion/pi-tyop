@@ -59,6 +59,11 @@ export function createSpellFixes() {
       return { words, selected: index < words.length ? index : -1 };
     },
 
+    /** Start over: the suggestions that `find` listed were never shown. */
+    forget(): void {
+      applied = undefined;
+    },
+
     /**
      * The draft with a found fix written in, and where the cursor goes: after the word, or on its last
      * character when `onWord` (a block cursor, as in pi-vim's Normal mode). Undefined if the draft or

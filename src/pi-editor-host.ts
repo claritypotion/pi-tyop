@@ -26,6 +26,10 @@ type DraftWriter = {
   onChange(text: string): void;
 };
 
+function paintList(row: string, { words, selected }: { words: readonly string[]; selected: number }): string {
+  return paintBorderList(row, words.map((text) => ({ text, width: visibleWidth(text) })), selected);
+}
+
 /** Own the factory wrapper and the render patch on its current editor instance. */
 export function createPiEditorHost(session: Pick<SpellSession, "active" | "checker" | "checkerVersion" | "suggester">) {
   const scheduler = createLatestScan(); // Keep the physical scan slot across editor replacements.
@@ -34,6 +38,8 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
   let instance: { published: EditorFactory | undefined; editor?: Editor } | undefined;
   let attachment: ReturnType<typeof installUnderline>;
   let requestRender: (() => void) | undefined;
+  // The top border as Pi last drew it, to tell whether a list fits there.
+  let lastBorder: string | undefined;
   let closed = false;
 
   function releaseInstance() {
@@ -41,6 +47,7 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
     instance = undefined;
     attachment = undefined;
     requestRender = undefined;
+    lastBorder = undefined;
     previous?.detach();
   }
 
@@ -96,8 +103,9 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
             stillCurrent,
             scheduler,
             border(row, lines, cursor) {
+              lastBorder = row;
               const list = fixes.list(lines, cursor);
-              return list ? paintBorderList(row, list.words.map((text) => ({ text, width: visibleWidth(text) })), list.selected) : row;
+              return list ? paintList(row, list) : row;
             },
             onDiagnostic(issue) {
               if (!session.active) return;
@@ -144,6 +152,14 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
       if (!found || closed || instance !== owner || checkAttachment(ui) !== "ready") return;
       if (found === "listed") {
         requestRender?.();
+        // The border may be showing a working status or scroll count, or be too narrow. A suggestion
+        // must not be written unseen, so the list goes into a notice.
+        const list = fixes.list(getLines.call(editor), getCursor.call(editor));
+        // The cursor left the word during the lookup, so nothing shows the list: the next press asks again.
+        if (!list) fixes.forget();
+        else if (lastBorder === undefined || paintList(lastBorder, list) === lastBorder) {
+          ui.notify(`Suggestions: ${list.words.join(", ")}`, "info");
+        }
         return;
       }
       if ("unknown" in found) {
