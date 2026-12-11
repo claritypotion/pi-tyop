@@ -19,7 +19,9 @@ async function acquireLock(lock: string): Promise<void> {
       if (!hasCode(error, "EEXIST")) throw error;
     }
     const remaining = deadline - performance.now();
-    if (remaining <= 0) throw new Error(`Timed out waiting for lock: ${lock}`);
+    if (remaining <= 0) {
+      throw new Error(`Timed out waiting for lock: ${lock}. If it was left behind, close all Pi processes using this agent directory before removing it.`);
+    }
     // eslint-disable-next-line no-await-in-loop -- Allow the current lock owner time to finish.
     await setTimeout(Math.min(LOCK_RETRY_MS, remaining));
   }
@@ -44,7 +46,10 @@ export async function withFileLock<T>(path: string, update: () => Promise<T>): P
     return { result };
   } catch (error) {
     // The update succeeded; report cleanup separately so the caller can still apply the result.
+    if (hasCode(error, "ENOENT")) {
+      return { result, lockReleaseWarning: `Tyop's lock ${lock} disappeared before release. Do not remove locks while Pi processes may still be writing.` };
+    }
     const detail = error instanceof Error ? error.message : String(error);
-    return { result, lockReleaseWarning: `Tyop could not release lock ${lock} (${detail}). Future writes may time out while the lock remains.` };
+    return { result, lockReleaseWarning: `Tyop could not release lock ${lock} (${detail}). Future writes may time out if the lock remains.` };
   }
 }
