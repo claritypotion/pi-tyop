@@ -28,7 +28,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 24
+          node-version: 26
       - run: pnpm install --frozen-lockfile --ignore-scripts --config.strictDepBuilds=false
       - run: pnpm run check
       - run: npm install -g npm@11.21.3
@@ -36,7 +36,7 @@ jobs:
         id: pack
         run: echo "file=$RUNNER_TEMP/$(npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP" | tail -n 1)" >> "$GITHUB_OUTPUT"
       - name: Smoke-test the tarball
-        run: bash scripts/smoke-package.sh "$TARBALL"
+        run: pnpm exec bash scripts/smoke-package.sh "$TARBALL"
         env:
           TARBALL: ${{ steps.pack.outputs.file }}
       - name: Stage the tested tarball on npm
