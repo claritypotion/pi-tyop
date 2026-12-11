@@ -12,10 +12,10 @@ test("temporary personal words are scoped to the instance and never access the f
   assert.equal(words.editSession("I'd’ve", "add"), true);
   assert.equal(words.editSession("I’D'VE", "add"), false);
   assert.equal(words.revision, 1);
-  assert.equal(words.accepts("i'd've"), true);
-  assert.equal(new PersonalWords(file).accepts("i'd've"), false);
+  assert.deepEqual(words.snapshot().words, ["i'd've"]);
+  assert.deepEqual(new PersonalWords(file).snapshot().words, []);
   assert.equal(words.editSession("I'd’ve", "remove"), true);
-  assert.equal(words.accepts("i'd've"), false);
+  assert.deepEqual(words.snapshot().words, []);
   assert.equal(words.editSession("I'd’ve", "remove"), false);
   assert.equal(words.revision, 2);
 });
@@ -32,16 +32,15 @@ test("saved refreshes see other writers and removals affect only the specified s
   });
   await words.reloadSaved();
   words.editSession("word", "add");
+  assert.deepEqual(words.snapshot().words, ["word", "other"]);
   assert.deepEqual(await words.editSaved("word", "remove"), { changed: true });
-  assert.equal(words.accepts("word"), true);
+  assert.deepEqual(words.snapshot().words, ["word", "other"]);
   words.editSession("word", "remove");
-  assert.equal(words.accepts("word"), false);
-  assert.equal(words.accepts("other"), true);
+  assert.deepEqual(words.snapshot().words, ["other"]);
 
   saved = new Set(["outside"]);
   assert.deepEqual(await words.editSaved("outside", "add"), { changed: false });
-  assert.equal(words.accepts("outside"), true);
-  assert.equal(words.accepts("other"), false);
+  assert.deepEqual(words.snapshot().words, ["outside"]);
 });
 
 test("a saved edit refreshes the overlay even when it is a no-op with a lock warning", async () => {
@@ -53,7 +52,6 @@ test("a saved edit refreshes the overlay even when it is a no-op with a lock war
   assert.deepEqual(words.snapshot().words, []);
   assert.deepEqual(await words.editSaved("outside", "add"), { changed: false, lockReleaseWarning });
   assert.deepEqual(words.snapshot().words, ["outside"]);
-  assert.equal(words.accepts("outside"), true);
   assert.equal(words.revision, 1);
 });
 
@@ -77,12 +75,11 @@ test("a slow refresh cannot overwrite a newer saved edit, and failures leave the
   reader.finish(new Set(["oldword"]));
   await pendingRead;
   assert.deepEqual(await pendingEdit, { changed: true });
-  assert.equal(words.accepts("newword"), true);
-  assert.equal(words.accepts("oldword"), false);
+  assert.deepEqual(words.snapshot().words, ["newword"]);
   const revision = words.revision;
   await assert.rejects(words.editSaved("newword", "remove"), /disk is full/);
   assert.equal(words.revision, revision);
-  assert.equal(words.accepts("newword"), true);
+  assert.deepEqual(words.snapshot().words, ["newword"]);
 });
 
 test("shutdown can drain a pending save, with a bounded wait for a stalled writer", async () => {

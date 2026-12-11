@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CustomEditor } from "@earendil-works/pi-coding-agent";
-import { DictionarySet } from "../src/dictionary-set.ts";
 import { installUnderline } from "../src/editor.ts";
 import { paintRow } from "../src/paint.ts";
 import { scanMisspellings, MAX_DRAFT_UNITS } from "../src/scan.ts";
@@ -243,9 +242,11 @@ test("an incompatible rendered row does not prevent painting valid neighbors", a
   assert.deepEqual(issues, ["unpaintable-row"]);
 });
 
-test("adding or removing a dictionary repaints an unchanged draft without rebuilding its layout", async () => {
+test("a checker revision repaints an unchanged draft without rebuilding its layout", async () => {
   const { idle, checker } = manualWorker();
-  const dictionaries = new DictionarySet();
+  let correct = true;
+  let revision = 0;
+  const updateChecker = (accepts: boolean) => { correct = accepts; revision++; };
   let layouts = 0;
   const editor = {
     scrollOffset: 0,
@@ -259,18 +260,13 @@ test("adding or removing a dictionary repaints an unchanged draft without rebuil
     },
     render(_width: number) { return ["top", "colour", "bottom"]; },
   };
-  const check = dictionaries.correct.bind(dictionaries);
-  assert.ok(installUnderline(editor, () => checker(check), () => dictionaries.revision));
+  assert.ok(installUnderline(editor, () => checker(() => correct), () => revision));
   const row = () => editor.render(20)[1];
   const settle = async () => { assert.equal(row(), "colour"); await idle(); return row(); };
   assert.equal(await settle(), "colour");
-  dictionaries.add("en-US", { correct: () => false, suggest: () => [] });
+  updateChecker(false);
   assert.equal(await settle(), u("colour"));
-  dictionaries.add("en-GB", { correct: () => true, suggest: () => [] });
-  assert.equal(await settle(), "colour");
-  dictionaries.remove("en-GB");
-  assert.equal(await settle(), u("colour"));
-  dictionaries.remove("en-US");
+  updateChecker(true);
   assert.equal(await settle(), "colour");
   assert.equal(layouts, 1);
 });

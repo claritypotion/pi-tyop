@@ -25,12 +25,6 @@ export class PersonalWords {
     return this.#snapshot ??= { words: [...new Set([...this.#session, ...this.#saved])] };
   }
 
-  accepts(word: string): boolean {
-    if (!this.#session.size && !this.#saved.size) return false;
-    const normalized = normalizePersonalWord(word);
-    return normalized !== undefined && (this.#session.has(normalized) || this.#saved.has(normalized));
-  }
-
   editSession(word: string, action: PersonalWordEdit): boolean {
     const normalized = normalizePersonalWord(word);
     if (normalized === undefined) throw new TypeError("Expected a single English word");

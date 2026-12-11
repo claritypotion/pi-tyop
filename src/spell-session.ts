@@ -6,12 +6,18 @@ import type { Range } from "./scan.ts";
 import type { AsyncDictionary } from "./spell-worker-client.ts";
 
 type WordLists = Pick<PersonalWords, "snapshot" | "revision" | "reloadSaved" | "editSession" | "editSaved" | "waitForSavedEdits">;
-type Activation = "toggle" | "on" | "off" | "sync-selection";
+type Activation = {
+  action: "on" | "off" | "sync-selection";
+  ids?: readonly BuiltinDictionaryId[];
+  checkEditor: () => AttachResult;
+  prepareEditor?: (() => AttachResult) | undefined;
+};
 type DictionaryLoader = (ids: readonly BuiltinDictionaryId[], signal: AbortSignal) => Promise<AsyncDictionary>;
 type AttachResult = "ready" | "draft-present" | "unsupported-editor" | "editor-replaced";
 type ActivationResult =
   | { status: "on"; wordListUnreadable: boolean }
-  | { status: "off" | "dictionary-failed" | Exclude<AttachResult, "ready"> };
+  | { status: "off" | "dictionary-failed" | Exclude<AttachResult, "ready"> }
+  | { status: "coalesced" | "selection-unchanged" | "no-active-checker" | "closed" | "superseded" };
 
 // A request owns only its new candidate, never a borrowed active checker.
 type Request = {
@@ -54,15 +60,12 @@ export class SpellSession {
     return this.active ? "on" : this.#request ? "loading" : "off";
   }
 
-  get activeDictionaryIds(): readonly string[] | undefined {
-    return this.active ? this.#dictionaries?.ids : undefined;
-  }
-
   get checker(): ((sample: string) => Promise<readonly Range[]>) | undefined {
     return this.active ? this.#scan : undefined;
   }
 
   get checkerVersion(): number {
+    // Reserve the low bit to invalidate cached scans as soon as the worker fails.
     return 2 * (this.#activationVersion + this.#personal.revision) + Number(this.#dictionaries?.failed === true);
   }
 
@@ -103,24 +106,25 @@ export class SpellSession {
     }
   }
 
-  async activate(
-    action: Activation, checkEditor: () => AttachResult, ids: readonly BuiltinDictionaryId[] = DEFAULT_DICTIONARY_IDS,
-    prepareEditor?: () => AttachResult,
-  ): Promise<ActivationResult | undefined> {
-    if (this.closed) return undefined;
-    if (action === "off" || (action === "toggle" && (this.active || this.#request))) {
+  async activate({ action, ids = DEFAULT_DICTIONARY_IDS, checkEditor, prepareEditor }: Activation): Promise<ActivationResult> {
+    if (this.closed) return { status: "closed" };
+    if (action === "off") {
       this.#deactivate();
       return { status: "off" };
     }
     const previous = this.#dictionaries;
-    if (sameDictionaries(this.#request?.ids, ids)) return undefined; // Coalesce identical in-flight selections.
+    if (sameDictionaries(this.#request?.ids, ids)) return { status: "coalesced" };
     const replacement = previous !== undefined && !sameDictionaries(previous.ids, ids);
-    if (action === "sync-selection" && (previous?.failed || (!this.#request && !replacement))) return undefined;
+    if (action === "sync-selection") {
+      if (previous?.failed || (!previous && !this.#request)) return { status: "no-active-checker" };
+      if (previous && !replacement) {
+        // Returning to the active selection only needs to cancel any pending swap.
+        this.#cancelRequest();
+        return { status: "selection-unchanged" };
+      }
+    }
 
     this.#cancelRequest();
-    // A save returning to the already active selection only needs to cancel
-    // the pending swap. A first activation has no previous checker to reuse.
-    if (action === "sync-selection" && previous && !replacement) return undefined;
     const request: Request = {
       ids: [...ids], controller: new AbortController(), candidate: undefined,
       requiresActive: this.active && (action === "sync-selection" || !replacement),
@@ -134,7 +138,7 @@ export class SpellSession {
       // Prepare while it is still safe to install the editor wrapper, before
       // waiting for the worker. Recheck ownership after any host callback.
       const prepared = prepareEditor?.();
-      if (this.#request !== request) return undefined;
+      if (this.#request !== request) return { status: "superseded" };
       if (prepared && prepared !== "ready") return editorFailure(prepared);
 
       let dictionaries = previous;
@@ -142,11 +146,11 @@ export class SpellSession {
         try {
           dictionaries = await this.#load(request.ids, request.controller.signal);
         } catch {
-          return this.#request === request ? { status: "dictionary-failed" } : undefined;
+          return { status: this.#request === request ? "dictionary-failed" : "superseded" };
         }
         if (this.#request !== request) {
           if (dictionaries !== previous) dictionaries.dispose();
-          return undefined;
+          return { status: "superseded" };
         }
         if (dictionaries !== previous) request.candidate = dictionaries;
       }
@@ -157,11 +161,11 @@ export class SpellSession {
       } catch {
         wordListUnreadable = true;
       }
-      if (this.#request !== request) return undefined;
+      if (this.#request !== request) return { status: "superseded" };
 
       if (dictionaries.failed) return { status: "dictionary-failed" };
       const attachment = checkEditor();
-      if (this.#request !== request) return undefined;
+      if (this.#request !== request) return { status: "superseded" };
       if (attachment !== "ready") return editorFailure(attachment);
       request.candidate = undefined; // Transfer ownership to the session.
       this.#dictionaries = dictionaries;

@@ -70,14 +70,21 @@ async function setActivation(
 ) {
   // Only a fresh enable can install the wrapper, synchronously before waiting
   // for a worker. Startup completion and settings swaps only verify ownership.
-  const result = await session.activate(action, () => editor.checkAttachment(ui), ids,
-    action === "on" ? () => editor.attach(ui) : undefined);
+  const result = await session.activate({
+    action, ids,
+    checkEditor: () => editor.checkAttachment(ui),
+    prepareEditor: action === "on" ? () => editor.attach(ui) : undefined,
+  });
   if (session.closed) return;
-  if (!result) {
-    if (action === "on" && announce && session.activationState === "loading") ui.notify("Spell dictionaries are still loading.", "info");
-    return;
-  }
   switch (result.status) {
+    case "coalesced":
+      if (action === "on" && announce && session.activationState === "loading") ui.notify("Spell dictionaries are still loading.", "info");
+      break;
+    case "selection-unchanged":
+    case "no-active-checker":
+    case "closed":
+    case "superseded":
+      break;
     case "off":
       editor.reset();
       ui.notify("Spell underlines off", "info");

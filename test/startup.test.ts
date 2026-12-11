@@ -32,6 +32,7 @@ async function fixture(t: TestContext, initialDraft = "") {
   let publications = 0;
   const loadStarted = deferred<void>();
   const worker = deferred<AsyncDictionary>();
+  const replacement = deferred<AsyncDictionary>();
   const disposed = deferred<void>();
   const redrawn = deferred<number>();
   const notified = deferred<void>();
@@ -68,10 +69,11 @@ async function fixture(t: TestContext, initialDraft = "") {
   process.env.PI_CODING_AGENT_DIR = agentDir;
   try {
     registerTyop(pi, (_ids, signal) => {
+      const pending = loadSignal ? replacement : worker;
       loadSignal = signal;
       loadStarted.resolve();
       // Intentionally ignore abort: the session must also reject and dispose of a late candidate.
-      return worker.promise;
+      return pending.promise;
     });
   } finally {
     if (previousDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -93,8 +95,9 @@ async function fixture(t: TestContext, initialDraft = "") {
       assert.equal(await Promise.race([discoveryDone.then(() => "returned"), setImmediate("blocked")]), "returned");
       assert.equal(swaps, 1, "wrap the editor installed by session_start before returning");
     },
-    ready() {
-      worker.resolve({
+    ready(which: "first" | "replacement" = "first") {
+      const pending = which === "first" ? worker : replacement;
+      pending.resolve({
         ids: ["en-US", "en-GB"], scan: async () => ({ ranges: [], dictionaryChecks: 0 }),
         onFailure() { publications++; }, dispose: () => disposed.resolve(),
       });
@@ -164,6 +167,26 @@ test("explicit on reports that the pending startup load is still running", optio
   assert.equal(app.publications, 0);
   app.ready();
   await app.redrawn;
+  assert.equal(app.publications, 1);
+});
+
+test("a superseded on command does not announce a newer initial load", options, async (t) => {
+  const app = await fixture(t);
+  const stale = app.run("on");
+  assert.equal(app.loadSignal?.aborted, false);
+  await app.run("off");
+  assert.equal(app.loadSignal?.aborted, true);
+  const current = app.run("on");
+  assert.equal(app.loadSignal?.aborted, false);
+
+  app.ready();
+  await stale;
+  await app.disposed;
+  assert.deepEqual(app.notices, ["Spell underlines off"]);
+  assert.equal(app.publications, 0);
+
+  app.ready("replacement");
+  await current;
   assert.equal(app.publications, 1);
 });
 
