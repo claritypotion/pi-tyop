@@ -1,8 +1,12 @@
 # Changelog
 
-## 0.2.2
+## 0.2.3
 
 - Published from GitHub Actions with npm provenance. No changes to Tyop itself.
+
+## 0.2.2
+
+- Tagged but not published to npm, because the release workflow failed.
 
 ## 0.2.1
 
