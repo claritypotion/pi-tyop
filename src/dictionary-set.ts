@@ -1,8 +1,17 @@
-type Pack = { correct(word: string): boolean; dispose?(): void };
+type Pack = { correct(word: string): boolean; dispose?(): void; letters?: Uint8Array };
 
 /** Owns the selected language packs and checks them in preference order. */
 export class DictionarySet {
   readonly #packs = new Map<string, Pack>();
+
+  /** Non-ASCII UTF-16 code units some active pack can spell; undefined if none can. */
+  get letters(): Uint8Array | undefined {
+    const tables = [...this.#packs.values()].flatMap(({ letters }) => letters ?? []);
+    if (tables.length < 2) return tables[0];
+    const union = new Uint8Array(0x10000);
+    for (const table of tables) table.forEach((used, unit) => { if (used) union[unit] = 1; });
+    return union;
+  }
 
   /** Transfers ownership only on success. */
   add(id: string, dictionary: Pack): void {

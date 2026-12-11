@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export type DictionaryFiles = { aff: Uint8Array; dic: Uint8Array };
+/** How words reach a dictionary that is not UTF-8: `encode` returns undefined for a word it cannot spell. */
+export type WordEncoding = { encode(word: string): Uint8Array | undefined; decode(bytes: Uint8Array): string };
 export type HunspellChecker = {
   correct(word: string): boolean;
   suggest(word: string): string[];
@@ -19,13 +21,26 @@ type HunspellModule = {
   _Hunspell_spell(handle: number, word: number): number;
   _Hunspell_suggest(handle: number, list: number, word: number): number;
   _Hunspell_free_list(handle: number, list: number, count: number): void;
-  lengthBytesUTF8(text: string): number;
-  stringToUTF8(text: string, pointer: number, maxBytes: number): void;
-  UTF8ToString(pointer: number): string;
   getValue(pointer: number, type: "i32"): number;
 };
 
-type Factory = (options: { wasmBinary: Uint8Array }) => Promise<HunspellModule>;
+// Node provides WebAssembly, but its types are in TypeScript's DOM library, which is not loaded here.
+type WasmMemory = { readonly buffer: ArrayBuffer };
+type WasmInstance = { readonly exports: Record<string, unknown> };
+declare const WebAssembly: {
+  compile(bytes: Uint8Array): Promise<object>;
+  Instance: new (module: object, imports: object) => WasmInstance;
+  Memory: new () => WasmMemory;
+};
+type Wasm = HunspellModule & { memory: WasmMemory };
+
+type Factory = (options: {
+  instantiateWasm(imports: object, receive: (instance: WasmInstance, module: object) => void): object;
+}) => Promise<HunspellModule>;
+
+const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder();
+const utf8: WordEncoding = { encode: (word) => utf8Encoder.encode(word), decode: (bytes) => utf8Decoder.decode(bytes) };
 
 // The loader and ABI are produced together by scripts/build-hunspell-wasm.sh.
 function hasFactory(value: unknown): value is { default: Factory } {
@@ -42,24 +57,49 @@ function withAllocation<T>(wasm: HunspellModule, size: number, run: (ptr: number
   }
 }
 
-function withString<T>(wasm: HunspellModule, text: string, run: (ptr: number) => T): T {
-  const size = wasm.lengthBytesUTF8(text) + 1;
-  return withAllocation(wasm, size, (ptr) => {
-    wasm.stringToUTF8(text, ptr, size);
+/** Pass `bytes` as a C string. The view is made after allocating, which may grow the memory. */
+function withBytes<T>(wasm: Wasm, bytes: Uint8Array, run: (ptr: number) => T): T {
+  return withAllocation(wasm, bytes.length + 1, (ptr) => {
+    const target = new Uint8Array(wasm.memory.buffer, ptr, bytes.length + 1);
+    target.set(bytes);
+    target[bytes.length] = 0;
     return run(ptr);
   });
 }
 
-/** Each checker owns a WASM instance and can release its memory independently. */
-export async function loadHunspellWasm(artifactDir: string, files: DictionaryFiles): Promise<HunspellChecker> {
-  const affText = new TextDecoder("utf-8", { fatal: true }).decode(files.aff);
-  if (!/^SET[ \t]+UTF-8[ \t]*\r?$/im.test(affText)) throw new Error("Hunspell WASM requires a UTF-8 dictionary");
-  if (!isUtf8(files.dic)) throw new TypeError("Hunspell dictionary data is not valid UTF-8");
+function cString(wasm: Wasm, ptr: number): Uint8Array {
+  const memory = new Uint8Array(wasm.memory.buffer);
+  return memory.slice(ptr, memory.indexOf(0, ptr));
+}
+
+/**
+ * Each checker owns a WASM instance and can release its memory independently.
+ * Hunspell reads the files as they are: a dictionary that is not UTF-8 needs its `encoding`.
+ */
+export async function loadHunspellWasm(artifactDir: string, files: DictionaryFiles, encoding?: WordEncoding): Promise<HunspellChecker> {
+  if (!encoding) {
+    const affText = new TextDecoder("utf-8", { fatal: true }).decode(files.aff);
+    if (!/^SET[ \t]+UTF-8[ \t]*\r?$/im.test(affText)) throw new Error("Hunspell WASM requires a UTF-8 dictionary");
+    if (!isUtf8(files.dic)) throw new TypeError("Hunspell dictionary data is not valid UTF-8");
+  }
 
   const loaderUrl = pathToFileURL(join(artifactDir, "hunspell.mjs"));
   const imported: unknown = await import(loaderUrl.href);
   if (!hasFactory(imported)) throw new Error("Invalid Hunspell WASM loader");
-  const wasm = await imported.default({ wasmBinary: await readFile(join(artifactDir, "hunspell.wasm")) });
+  const compiled = await WebAssembly.compile(await readFile(join(artifactDir, "hunspell.wasm")));
+  let memory: WasmMemory | undefined;
+  // The loader exports no way to write raw bytes, so instantiate through
+  // Emscripten's `instantiateWasm` hook and keep the instance's memory.
+  const module = await imported.default({
+    instantiateWasm(imports, receive) {
+      const instance = new WebAssembly.Instance(compiled, imports);
+      memory = Object.values(instance.exports).find((value) => value instanceof WebAssembly.Memory);
+      receive(instance, compiled);
+      return instance.exports;
+    },
+  });
+  if (!memory) throw new Error("Invalid Hunspell WASM loader");
+  const wasm: Wasm = Object.assign(module, { memory });
   const aff = "/dictionary.aff";
   const dic = "/dictionary.dic";
   const mounted: string[] = [];
@@ -69,20 +109,20 @@ export async function loadHunspellWasm(artifactDir: string, files: DictionaryFil
       wasm.FS.writeFile(path, bytes);
       mounted.push(path);
     }
-    handle = withString(wasm, aff, (affPtr) =>
-      withString(wasm, dic, (dicPtr) => wasm._Hunspell_create(affPtr, dicPtr)));
+    handle = withBytes(wasm, utf8Encoder.encode(aff), (affPtr) =>
+      withBytes(wasm, utf8Encoder.encode(dic), (dicPtr) => wasm._Hunspell_create(affPtr, dicPtr)));
     if (!handle) throw new Error("Hunspell failed to open the dictionary");
   } catch (error) {
     for (const path of mounted) wasm.FS.unlink(path);
     throw error;
   }
 
-  return ownedChecker({ instance: { wasm, handle } }, mounted);
+  return ownedChecker({ instance: { wasm, handle } }, mounted, encoding ?? utf8);
 }
 
-type CheckerState = { instance: { wasm: HunspellModule; handle: number } | undefined };
+type CheckerState = { instance: { wasm: Wasm; handle: number } | undefined };
 
-function ownedChecker(state: CheckerState, mounted: string[]): HunspellChecker {
+function ownedChecker(state: CheckerState, mounted: string[], encoding: WordEncoding): HunspellChecker {
   const open = () => {
     if (!state.instance) throw new Error("Hunspell checker is disposed");
     return state.instance;
@@ -91,20 +131,22 @@ function ownedChecker(state: CheckerState, mounted: string[]): HunspellChecker {
   return {
     correct(word) {
       const { wasm: module, handle: active } = open();
-      return !word.includes("\0") && withString(module, word, (ptr) => module._Hunspell_spell(active, ptr) !== 0);
+      const bytes = word.includes("\0") ? undefined : encoding.encode(word);
+      return bytes !== undefined && withBytes(module, bytes, (ptr) => module._Hunspell_spell(active, ptr) !== 0);
     },
     suggest(word) {
       const { wasm: module, handle: active } = open();
-      if (word.includes("\0")) return [];
+      const bytes = word.includes("\0") ? undefined : encoding.encode(word);
+      if (bytes === undefined) return [];
       // This is the wasm32 address of the char** list returned by Hunspell.
       const pointerSize = 4;
-      return withString(module, word, (wordPtr) => withAllocation(module, pointerSize, (listPtr) => {
+      return withBytes(module, bytes, (wordPtr) => withAllocation(module, pointerSize, (listPtr) => {
         const count = module._Hunspell_suggest(active, listPtr, wordPtr);
         if (count <= 0) return [];
         try {
           const list = module.getValue(listPtr, "i32");
           return Array.from({ length: count }, (_, i) =>
-            module.UTF8ToString(module.getValue(list + i * pointerSize, "i32")));
+            encoding.decode(cString(module, module.getValue(list + i * pointerSize, "i32"))));
         } finally {
           module._Hunspell_free_list(active, listPtr, count);
         }

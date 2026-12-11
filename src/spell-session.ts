@@ -1,4 +1,4 @@
-import { DEFAULT_DICTIONARY_IDS, type BuiltinDictionaryId } from "./dictionary.ts";
+import { DEFAULT_DICTIONARY_IDS, type SkippedDictionary } from "./dictionary.ts";
 import type { PersonalWordEdit } from "./personal-word-file.ts";
 import type { PersonalWords } from "./personal-words.ts";
 import type { Range } from "./scan.ts";
@@ -7,12 +7,12 @@ import type { AsyncDictionary } from "./spell-worker-client.ts";
 type WordLists = Pick<PersonalWords, "snapshot" | "revision" | "reloadSaved" | "editSession" | "editSaved" | "waitForSavedEdits">;
 type Activation = {
   action: "on" | "off" | "sync-selection";
-  ids?: readonly BuiltinDictionaryId[];
+  ids?: readonly string[];
   checkEditor: () => AttachResult;
   prepareEditor?: ((isRequested: () => boolean) => AttachResult) | undefined;
   retryReplacedEditor?: boolean;
 };
-type DictionaryLoader = (ids: readonly BuiltinDictionaryId[], signal: AbortSignal) => Promise<AsyncDictionary>;
+type DictionaryLoader = (ids: readonly string[], signal: AbortSignal) => Promise<AsyncDictionary>;
 type AttachResult = "ready" | "draft-present" | "unsupported-editor" | "editor-replaced";
 type ActivationResult =
   | { status: "on"; wordListUnreadable: boolean }
@@ -21,14 +21,14 @@ type ActivationResult =
 
 // A request owns only its new candidate, never a borrowed active checker.
 type Request = {
-  ids: readonly BuiltinDictionaryId[];
+  ids: readonly string[];
   controller: AbortController;
   candidate: AsyncDictionary | undefined;
   requiresActive: boolean;
   canProbeEditor: boolean;
 };
 
-function sameDictionaries(a: readonly string[] | undefined, b: readonly BuiltinDictionaryId[]): boolean {
+function sameDictionaries(a: readonly string[] | undefined, b: readonly string[]): boolean {
   return a?.length === b.length && a.every((id, index) => id === b[index]);
 }
 
@@ -59,6 +59,11 @@ export class SpellSession {
 
   get activationState(): "on" | "loading" | "off" {
     return this.active ? "on" : this.#request ? "loading" : "off";
+  }
+
+  /** Selected dictionaries the active checker could not load. */
+  get skippedDictionaries(): readonly SkippedDictionary[] {
+    return (this.active ? this.#dictionaries?.skipped : undefined) ?? [];
   }
 
   get checker(): ((sample: string) => Promise<readonly Range[]>) | undefined {

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_DICTIONARY_IDS, type BuiltinDictionaryId } from "../src/dictionary.ts";
+import { DEFAULT_DICTIONARY_IDS } from "../src/dictionary.ts";
 import { DictionarySet } from "../src/dictionary-set.ts";
 import { PersonalWords } from "../src/personal-words.ts";
 import { scanMisspellings } from "../src/scan.ts";
 import type { AsyncDictionary } from "../src/spell-worker-client.ts";
 import { SpellSession } from "../src/spell-session.ts";
 
-function asAsync(dictionaries: DictionarySet, ids: readonly BuiltinDictionaryId[] = DEFAULT_DICTIONARY_IDS): AsyncDictionary {
+function asAsync(dictionaries: DictionarySet, ids: readonly string[] = DEFAULT_DICTIONARY_IDS): AsyncDictionary {
   return {
     ids,
     async scan(sample, personal) {
@@ -25,7 +25,7 @@ async function accepts(session: SpellSession, word: string) {
   return (await session.checker(word)).length === 0;
 }
 
-function english(dispose = () => {}, accepted = "hello", ids: readonly BuiltinDictionaryId[] = DEFAULT_DICTIONARY_IDS) {
+function english(dispose = () => {}, accepted = "hello", ids: readonly string[] = DEFAULT_DICTIONARY_IDS) {
   const dictionaries = new DictionarySet();
   dictionaries.add("test", { correct: (word) => word === accepted, dispose });
   return asAsync(dictionaries, ids);
@@ -76,7 +76,7 @@ test("repeated on coalesces; a cancelled load cannot overwrite a newer activatio
 test("a settings save supersedes the first worker even before there is an active checker", async () => {
   const older = deferred<AsyncDictionary>();
   const newer = deferred<AsyncDictionary>();
-  const loads: { ids: readonly BuiltinDictionaryId[]; signal: AbortSignal }[] = [];
+  const loads: { ids: readonly string[]; signal: AbortSignal }[] = [];
   const session = new SpellSession(words(), (ids, signal) => {
     loads.push({ ids, signal });
     return ids[0] === "en-US" ? older.promise : newer.promise;

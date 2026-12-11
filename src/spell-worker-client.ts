@@ -1,19 +1,22 @@
 import { Worker } from "node:worker_threads";
-import type { BuiltinDictionaryId } from "./dictionary.ts";
+import type { SkippedDictionary } from "./dictionary.ts";
 import type { PersonalSnapshot } from "./personal-words.ts";
 import type { Range } from "./scan.ts";
 
 export type ScanResult = { ranges: readonly Range[]; dictionaryChecks: number };
 export type WorkerRequest =
-  | { type: "load"; ids: readonly BuiltinDictionaryId[] }
+  | { type: "load"; ids: readonly string[] }
   | { type: "scan"; sample: string; personal: PersonalSnapshot | undefined };
 export type WorkerReply =
-  | { type: "ready" | "load-failed" }
+  | { type: "ready"; skipped?: readonly SkippedDictionary[] }
+  | { type: "load-failed" }
   | { type: "scanned"; result: ScanResult }
   | { type: "scan-failed" };
 
 export type AsyncDictionary = {
   ids: readonly string[];
+  /** Selected dictionaries that could not be loaded, and so are not checked. */
+  skipped?: readonly SkippedDictionary[];
   scan(sample: string, personal: PersonalSnapshot): Promise<ScanResult>;
   dispose(): void;
   /** True once the worker has died. Only a checker with no owner yet needs to be asked. */
@@ -38,7 +41,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-export async function loadSpellWorker(ids: readonly BuiltinDictionaryId[], signal?: AbortSignal): Promise<AsyncDictionary> {
+export async function loadSpellWorker(ids: readonly string[], signal?: AbortSignal): Promise<AsyncDictionary> {
   signal?.throwIfAborted();
   // Suppress the bootstrap's type-strip API warning in this worker only. Raw
   // worker stderr on a Pi terminal can corrupt its drawn frame.
@@ -49,7 +52,7 @@ export async function loadSpellWorker(ids: readonly BuiltinDictionaryId[], signa
 }
 
 /** Run the single-flight RPC protocol on a dedicated worker. */
-export async function connectSpellWorker(worker: WorkerPort, ids: readonly BuiltinDictionaryId[], signal?: AbortSignal): Promise<AsyncDictionary> {
+export async function connectSpellWorker(worker: WorkerPort, ids: readonly string[], signal?: AbortSignal): Promise<AsyncDictionary> {
   let failed = false;
   let stopped = false;
   let onFailure: (() => void) | undefined;
@@ -57,6 +60,7 @@ export async function connectSpellWorker(worker: WorkerPort, ids: readonly Built
   let personal: PersonalSnapshot | undefined;
   let loading: ReturnType<typeof deferred<void>> | undefined = deferred<void>();
   let scanning: ReturnType<typeof deferred<ScanResult>> | undefined;
+  let skipped: readonly SkippedDictionary[] = [];
   const ready = loading.promise;
 
   function stop(error: Error) {
@@ -89,6 +93,7 @@ export async function connectSpellWorker(worker: WorkerPort, ids: readonly Built
       // An outstanding RPC holds the process alive; an idle worker doesn't.
       clearTimeout(deadline);
       worker.unref();
+      skipped = reply.skipped ?? [];
       loading.resolve();
       loading = undefined;
     } else if (scanning && reply.type !== "ready") {
@@ -118,6 +123,7 @@ export async function connectSpellWorker(worker: WorkerPort, ids: readonly Built
 
   return {
     ids: [...ids],
+    skipped,
     get failed() { return failed; },
     onFailure(listener) { if (!stopped) onFailure = listener; },
     scan(sample, snapshot) {

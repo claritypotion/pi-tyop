@@ -99,10 +99,10 @@ async function fixture(t: TestContext, initialDraft = "") {
       assert.equal(await Promise.race([discoveryDone.then(() => "returned"), setImmediate("blocked")]), "returned");
       assert.equal(swaps, 1, "wrap the editor installed by session_start before returning");
     },
-    ready(which: "first" | "replacement" = "first") {
+    ready(which: "first" | "replacement" = "first", skipped: AsyncDictionary["skipped"] = []) {
       const pending = which === "first" ? first : replacement;
       pending.worker.resolve({
-        ids: ["en-US", "en-GB"], scan: async () => ({ ranges: [], dictionaryChecks: 0 }),
+        ids: ["en-US", "en-GB"], skipped, scan: async () => ({ ranges: [], dictionaryChecks: 0 }),
         failed: false, onFailure() { publications++; }, dispose: () => pending.disposed.resolve(),
       });
     },
@@ -302,6 +302,23 @@ test("a background load failure reports the dictionary error without publishing 
   await app.notified;
   assert.equal(app.publications, 0);
   assert.match(app.notices[0] ?? "", /Could not load the bundled spell dictionary/);
+});
+
+test("a skipped dictionary is reported once per session and left out of the on notice", options, async (t) => {
+  const app = await fixture(t);
+  const skipped = [{ id: "en-GB", reason: "Not installed" }];
+  await app.startLoading();
+  app.ready("first", skipped);
+  await app.notified;
+  await app.run("off");
+  const on = app.run("on");
+  app.ready("replacement", skipped);
+  await on;
+  assert.deepEqual(app.notices, [
+    "Could not load en-GB (Not installed). Other dictionaries are still checked.",
+    "Spell underlines off",
+    "Spell underlines on (US English)",
+  ]);
 });
 
 for (const stop of ["off", "new", "reload", "quit"] as const) {

@@ -36,7 +36,7 @@ export class PersonalWordFile {
 
   async edit(word: string, action: PersonalWordEdit): Promise<{ words: Set<string>; changed: boolean } & LockReleaseNotice> {
     const normalized = normalizePersonalWord(word);
-    if (normalized === undefined) throw new TypeError("Expected a single English word");
+    if (normalized === undefined) throw new TypeError("Expected a single word");
 
     return updateTextFile<{ words: Set<string>; changed: boolean }>(this.#path, utf8, (text = "") => {
       const { bom, lines, words } = parse(text);

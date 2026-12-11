@@ -11,17 +11,19 @@ const send = (reply: WorkerReply) => port.postMessage(reply);
 const measureScan = process.env.TYOP_BENCH_SCAN_TIMING === "1";
 let correct: ((word: string) => boolean) | undefined;
 let personal = new Set<string>();
+let letters: Uint8Array | undefined;
 let dictionaryChecks = 0;
 
 async function load(ids: Extract<WorkerRequest, { type: "load" }>["ids"]) {
-  const dictionaries = await loadDictionaries(ids);
+  const { dictionaries, skipped } = await loadDictionaries(ids);
+  letters = dictionaries.letters;
   // The worker owns the set and its entire WASM instance lifetime. Terminating
   // the worker also releases its isolate if startup or a scan is interrupted.
   correct = cacheVerdicts((word) => {
     dictionaryChecks++;
     return dictionaries.correct(word);
   });
-  send({ type: "ready" });
+  send({ type: "ready", skipped });
 }
 
 port.on("message", (request: WorkerRequest) => {
@@ -38,7 +40,7 @@ port.on("message", (request: WorkerRequest) => {
     const ranges = scanMisspellings(request.sample, (word) => {
       const normalized = normalizePersonalWord(word);
       return (normalized !== undefined && personal.has(normalized)) || dictionary(word);
-    });
+    }, letters);
     // Benchmark-only additive field. The client forwards result unchanged;
     // normal worker replies still have exactly the public ScanResult shape.
     const result = measureScan ? { ranges, dictionaryChecks, scanMs: performance.now() - start } : { ranges, dictionaryChecks };

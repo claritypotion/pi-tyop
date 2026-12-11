@@ -284,3 +284,53 @@ test("an open settings panel reflects worker exit and editor takeover and retrie
   await shutdown?.();
   assert.deepEqual(warnings(), beforeShutdown, "intentional shutdown is not a worker failure");
 });
+
+test("the dictionary list offers system dictionaries by name after the bundled packs", async () => {
+  initTheme("dark");
+  const closed = deferred<void>();
+  let panel: Awaited<ReturnType<Factory>> | undefined;
+  const changes: unknown[] = [];
+  /* oxlint-disable typescript/no-unsafe-type-assertion, typescript/no-unsafe-class-instance-assignment -- Only model the Pi UI members the panel actually calls. */
+  const ui = {
+    getEditorText: () => "",
+    notify: (message: string) => assert.fail(message),
+    async custom(factory: Factory) {
+      panel = await factory(
+        { requestRender() {} } as unknown as Parameters<Factory>[0],
+        { fg: (_color: string, text: string) => text } as Parameters<Factory>[1], getKeybindings() as Parameters<Factory>[2],
+        () => closed.resolve(),
+      );
+      return closed.promise;
+    },
+  } as unknown as UI;
+  /* oxlint-enable typescript/no-unsafe-type-assertion, typescript/no-unsafe-class-instance-assignment */
+  let settings = { enabled: false, dictionaries: ["en-US", "xx_GONE"] };
+  const open = showSettingsPanel(ui, () => "off", settings, async () => {}, async (change) => {
+    changes.push(change);
+    if (change.kind === "dictionary") settings = { ...settings, dictionaries: [...settings.dictionaries, change.id] };
+    return { settings, status: "saved" };
+  }, [{ id: "xx_GONE", note: "Not installed. Turn off to remove it." }, { id: "nb_NO_extra1", note: "~/dicts" }, { id: "de_DE", note: "/usr/share/hunspell" }]);
+  await Promise.resolve();
+  const shown = panel;
+  assert.ok(typeof shown?.handleInput === "function");
+  const lines = () => shown.render(80).map(stripVTControlCharacters).map((line) => line.trimEnd());
+  const rows = () => lines().map((line) => line.trim());
+  assert.ok(rows().includes("Tyop settings"));
+  for (const key of ["\u001B[B", "\u001B[B", "\r", "\u001B[B", "\u001B[B"]) shown.handleInput(key);
+  assert.ok(rows().includes("Tyop settings › Dictionaries"));
+  assert.deepEqual(rows().filter((line) => /\b(on|off)$/.test(line)).map((line) => line.replace(/^\S\s+/, "").replaceAll(/\s{2,}/g, " | ")), [
+    "US English (en-US) | on", "British English (en-GB) | off", "German (Germany) (de_DE) | off",
+    "Norwegian Bokmål (No… (nb_NO_extra1) | off", "xx_GONE | on",
+  ]);
+  const valueColumns = lines().filter((line) => /\b(on|off)$/.test(line)).map((line) => line.search(/\b(on|off)$/));
+  assert.deepEqual(new Set(valueColumns).size, 1, "values share one column");
+  assert.ok(rows().some((line) => line.includes("/usr/share/hunspell")));
+  shown.handleInput(" ");
+  await setImmediate();
+  assert.deepEqual(changes, [{ kind: "dictionary", id: "de_DE", enabled: true }]);
+  assert.ok(rows().some((line) => /German \(Germany\) \(de_DE\)\s+on$/.test(line)));
+  shown.handleInput("\u001B");
+  assert.ok(rows().includes("Tyop settings"));
+  shown.handleInput("\u001B");
+  await open;
+});

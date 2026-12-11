@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Check other languages: `/tyop` lists the Hunspell dictionaries installed on your machine, in the folders the `hunspell` command searches. See [Other languages](docs/dictionaries.md#other-languages).
+- Accept words with non-ASCII letters in `/tyop add`.
 - Mark the Pi packages Tyop uses as optional peer dependencies, so installing with pnpm or npm no longer pulls in all of Pi. Also declare `@earendil-works/pi-tui`, which Tyop imports.
 
 ## 0.2.4
