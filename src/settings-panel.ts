@@ -1,6 +1,6 @@
 import { DynamicBorder, getSettingsListTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, SettingsList, Text, type SettingItem } from "@earendil-works/pi-tui";
-import { isBuiltinDictionaryId } from "./dictionary.ts";
+import { BUILTIN_DICTIONARY_IDS, dictionaryName, isBuiltinDictionaryId } from "./dictionary.ts";
 import { dictionaryLabel, type TyopSettings, type TyopSettingsChange, type TyopSettingsUpdate } from "./settings.ts";
 
 function onOff(enabled: boolean): string {
@@ -39,8 +39,11 @@ export function showSettingsPanel(
       values: ["off", "on"], description: "This session only.",
     };
     const globalItem = toggle("global-enabled", "Global spell checking", global?.enabled, "Default for new sessions.");
-    const us = toggle("en-US", "US English (en-US)", global?.dictionaries.includes("en-US"));
-    const gb = toggle("en-GB", "British English (en-GB)", global?.dictionaries.includes("en-GB"));
+    const packItems = new Map(BUILTIN_DICTIONARY_IDS.map((id) =>
+      [id, toggle(id, `${dictionaryName(id)} (${id})`, global?.dictionaries.includes(id))]));
+    function clearPackNotes() {
+      for (const item of packItems.values()) delete item.description;
+    }
     const dictionariesItem: SettingItem = {
       id: "dictionaries",
       label: "Dictionaries",
@@ -49,9 +52,8 @@ export function showSettingsPanel(
     };
     if (global) {
       dictionariesItem.submenu = (_value, back) => {
-        delete us.description;
-        delete gb.description;
-        return new SettingsList([us, gb], 2, submenuTheme, changeDictionary, () => back());
+        clearPackNotes();
+        return new SettingsList([...packItems.values()], packItems.size, submenuTheme, changeDictionary, () => back());
       };
     }
     const items = [sessionItem, globalItem, dictionariesItem];
@@ -61,8 +63,7 @@ export function showSettingsPanel(
       if (!global) return;
       globalItem.currentValue = onOff(global.enabled);
       dictionariesItem.currentValue = dictionaryLabel(global.dictionaries);
-      us.currentValue = onOff(global.dictionaries.includes("en-US"));
-      gb.currentValue = onOff(global.dictionaries.includes("en-GB"));
+      for (const [id, item] of packItems) item.currentValue = onOff(global.dictionaries.includes(id));
     }
 
     async function commit(change: () => Promise<void>) {
@@ -92,7 +93,8 @@ export function showSettingsPanel(
         if (!result) return;
         global = result.settings;
         if (change.kind === "dictionary" && result.status === "last-dictionary") {
-          (change.id === "en-US" ? us : gb).description = "Keep at least one dictionary selected.";
+          const item = packItems.get(change.id);
+          if (item) item.description = "Keep at least one dictionary selected.";
         }
       }).catch(reportError);
     }
@@ -103,8 +105,7 @@ export function showSettingsPanel(
         refreshValues();
         return;
       }
-      delete us.description;
-      delete gb.description;
+      clearPackNotes();
       commitGlobal({ kind: "dictionary", id, enabled: value === "on" });
     }
 

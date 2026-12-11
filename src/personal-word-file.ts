@@ -1,17 +1,10 @@
-import { mkdir } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { readBoundedText, replaceTextFile } from "./file-io.ts";
-import { withFileLock, type LockReleaseNotice } from "./file-lock.ts";
+import { resolve } from "node:path";
+import type { LockReleaseNotice } from "./file-lock.ts";
+import { readTextFile, updateTextFile } from "./text-file.ts";
+import { normalizePersonalWord } from "./word.ts";
 
-const MAX_WORD_UNITS = 128;
-const MAX_FILE_BYTES = 64 * 1024;
 // Keep the BOM in the decoded text so an edit doesn't silently drop it.
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-
-export function normalizePersonalWord(input: string): string | undefined {
-  if (input.length > MAX_WORD_UNITS || !/^[a-z]+(?:['’][a-z]+)*$/i.test(input)) return undefined;
-  return input.toLowerCase().replaceAll("’", "'");
-}
 
 export type PersonalWordEdit = "add" | "remove";
 
@@ -30,19 +23,6 @@ function parse(text: string): { bom: string; lines: WordLine[]; words: Set<strin
   return { bom, lines, words };
 }
 
-function sizeError(): RangeError {
-  return new RangeError(`Personal word file exceeds ${MAX_FILE_BYTES} bytes`);
-}
-
-async function readText(path: string): Promise<string> {
-  return (await readBoundedText(path, {
-    maxBytes: MAX_FILE_BYTES,
-    decoder: utf8,
-    notRegularFile: "Personal word path is not a regular file",
-    sizeError,
-  })) ?? "";
-}
-
 export class PersonalWordFile {
   readonly #path: string;
 
@@ -51,18 +31,16 @@ export class PersonalWordFile {
   }
 
   async read(): Promise<Set<string>> {
-    return parse(await readText(this.#path)).words;
+    return parse(await readTextFile(this.#path, utf8) ?? "").words;
   }
 
   async edit(word: string, action: PersonalWordEdit): Promise<{ words: Set<string>; changed: boolean } & LockReleaseNotice> {
     const normalized = normalizePersonalWord(word);
     if (normalized === undefined) throw new TypeError("Expected a single English word");
 
-    await mkdir(dirname(this.#path), { recursive: true, mode: 0o700 });
-    const { result, ...notice } = await withFileLock(this.#path, async () => {
-      const text = await readText(this.#path);
+    return updateTextFile<{ words: Set<string>; changed: boolean }>(this.#path, utf8, (text = "") => {
       const { bom, lines, words } = parse(text);
-      if (words.has(normalized) === (action === "add")) return { words, changed: false };
+      if (words.has(normalized) === (action === "add")) return { result: { words, changed: false } };
 
       let updated: string;
       if (action === "add") {
@@ -75,10 +53,7 @@ export class PersonalWordFile {
         const boundary = !bom && remaining.startsWith("\uFEFF") ? (lines[0]?.eol || "\n") : "";
         updated = bom + boundary + remaining;
       }
-      if (Buffer.byteLength(updated, "utf8") > MAX_FILE_BYTES) throw sizeError();
-      await replaceTextFile(this.#path, () => updated);
-      return { words: parse(updated).words, changed: true };
+      return { text: updated, result: { words: parse(updated).words, changed: true } };
     });
-    return { ...result, ...notice };
   }
 }

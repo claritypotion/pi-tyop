@@ -2,7 +2,13 @@ import { isUtf8 } from "node:buffer";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { DictionaryFiles, DisposableDictionary } from "./dictionary.ts";
+
+export type DictionaryFiles = { aff: Uint8Array; dic: Uint8Array };
+export type HunspellChecker = {
+  correct(word: string): boolean;
+  suggest(word: string): string[];
+  dispose(): void;
+};
 
 type HunspellModule = {
   FS: { writeFile(path: string, bytes: Uint8Array): void; unlink(path: string): void };
@@ -45,7 +51,7 @@ function withString<T>(wasm: HunspellModule, text: string, run: (ptr: number) =>
 }
 
 /** Each checker owns a WASM instance and can release its memory independently. */
-export async function loadHunspellWasm(artifactDir: string, files: DictionaryFiles): Promise<DisposableDictionary> {
+export async function loadHunspellWasm(artifactDir: string, files: DictionaryFiles): Promise<HunspellChecker> {
   const affText = new TextDecoder("utf-8", { fatal: true }).decode(files.aff);
   if (!/^SET[ \t]+UTF-8[ \t]*\r?$/im.test(affText)) throw new Error("Hunspell WASM requires a UTF-8 dictionary");
   if (!isUtf8(files.dic)) throw new TypeError("Hunspell dictionary data is not valid UTF-8");
@@ -76,7 +82,7 @@ export async function loadHunspellWasm(artifactDir: string, files: DictionaryFil
 
 type CheckerState = { instance: { wasm: HunspellModule; handle: number } | undefined };
 
-function ownedChecker(state: CheckerState, mounted: string[]): DisposableDictionary {
+function ownedChecker(state: CheckerState, mounted: string[]): HunspellChecker {
   const open = () => {
     if (!state.instance) throw new Error("Hunspell checker is disposed");
     return state.instance;

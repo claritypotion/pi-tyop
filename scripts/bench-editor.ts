@@ -129,7 +129,7 @@ function fixture(draft: string, { position }: Workload, mode: Mode) {
       pending = reply;
       return reply;
     };
-    assert.ok(installUnderline(editor, () => check, undefined, {
+    assert.ok(installUnderline(editor, () => check, () => 0, {
       requestRender,
       scheduler: createLatestScan(uncappedScans ? 0 : undefined),
       onPaintTiming(elapsedMs) { time.paint += elapsedMs; },

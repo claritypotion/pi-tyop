@@ -16,9 +16,10 @@ export type AsyncDictionary = {
   ids: readonly string[];
   scan(sample: string, personal: PersonalSnapshot): Promise<ScanResult>;
   dispose(): void;
-  readonly failed?: boolean;
+  /** True once the worker has died. Only a checker with no owner yet needs to be asked. */
+  readonly failed: boolean;
   /** Register the owner's callback for an unexpected failure, including when idle. */
-  onFailure?(listener: () => void): void;
+  onFailure(listener: () => void): void;
 };
 
 type WorkerPort = Pick<Worker, "postMessage" | "ref" | "unref" | "terminate"> & {

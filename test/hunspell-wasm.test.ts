@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { readBuiltinDictionaryFiles, type DictionaryFiles } from "../src/dictionary.ts";
-import { loadHunspellWasm } from "../src/hunspell-wasm.ts";
+import { readBuiltinDictionaryFiles } from "../src/dictionary.ts";
+import { loadHunspellWasm, type DictionaryFiles } from "../src/hunspell-wasm.ts";
 
 const artifactDir = process.env.PI_SPELL_WASM_DIR ?? fileURLToPath(new URL("../assets/hunspell-wasm/", import.meta.url));
 const cyrillicAff = Buffer.from("SET UTF-8\nSFX A Y 1\nSFX A а ами а\n");

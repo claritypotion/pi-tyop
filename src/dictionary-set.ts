@@ -1,6 +1,4 @@
-import type { DisposableDictionary } from "./dictionary.ts";
-
-type Pack = Pick<DisposableDictionary, "correct"> & Partial<Pick<DisposableDictionary, "dispose">>;
+type Pack = { correct(word: string): boolean; dispose?(): void };
 
 /** Owns the selected language packs and checks them in preference order. */
 export class DictionarySet {
