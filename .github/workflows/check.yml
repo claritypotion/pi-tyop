@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+    # A branches filter alone would also skip tag pushes.
     tags: ['**']
 
 permissions:
