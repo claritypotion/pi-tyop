@@ -7,6 +7,7 @@
 - In stock Pi, a misspelled word keeps its underline when you move the cursor into it. The underline is still held back while the cursor is at the end of the word. With pi-vim, Insert mode is unchanged.
 - Check other languages: `/tyop` lists the Hunspell dictionaries installed on your machine, in the folders the `hunspell` command searches. See [Other languages](docs/dictionaries.md#other-languages).
 - Accept words with non-ASCII letters in `/tyop add`.
+- Use less memory: dictionary files are released once loaded. That is about 1 MB for the two bundled dictionaries, and more for large system dictionaries.
 - Mark the Pi packages Tyop uses as optional peer dependencies, so installing with pnpm or npm no longer pulls in all of Pi. Also declare `@earendil-works/pi-tui`, which Tyop imports.
 
 ## 0.2.4

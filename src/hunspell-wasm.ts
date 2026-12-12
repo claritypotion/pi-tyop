@@ -112,17 +112,18 @@ export async function loadHunspellWasm(artifactDir: string, files: DictionaryFil
     handle = withBytes(wasm, utf8Encoder.encode(aff), (affPtr) =>
       withBytes(wasm, utf8Encoder.encode(dic), (dicPtr) => wasm._Hunspell_create(affPtr, dicPtr)));
     if (!handle) throw new Error("Hunspell failed to open the dictionary");
-  } catch (error) {
+  } finally {
+    // Hunspell reads both files while it is created and never opens them again. The file system
+    // keeps their bytes alive, so let go of them now and not when the checker is disposed.
     for (const path of mounted) wasm.FS.unlink(path);
-    throw error;
   }
 
-  return ownedChecker({ instance: { wasm, handle } }, mounted, encoding ?? utf8);
+  return ownedChecker({ instance: { wasm, handle } }, encoding ?? utf8);
 }
 
 type CheckerState = { instance: { wasm: Wasm; handle: number } | undefined };
 
-function ownedChecker(state: CheckerState, mounted: string[], encoding: WordEncoding): HunspellChecker {
+function ownedChecker(state: CheckerState, encoding: WordEncoding): HunspellChecker {
   const open = () => {
     if (!state.instance) throw new Error("Hunspell checker is disposed");
     return state.instance;
@@ -157,11 +158,7 @@ function ownedChecker(state: CheckerState, mounted: string[], encoding: WordEnco
       const { wasm: module, handle: active } = state.instance;
       // Drop our reference to linear memory even if the caller keeps this object.
       state.instance = undefined;
-      try {
-        module._Hunspell_destroy(active);
-      } finally {
-        for (const path of mounted) module.FS.unlink(path);
-      }
+      module._Hunspell_destroy(active);
     },
   };
 }
