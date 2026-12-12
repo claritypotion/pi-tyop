@@ -1,7 +1,8 @@
 import { CustomEditor, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { Editor as PiEditor, visibleWidth } from "@earendil-works/pi-tui";
 import { clampPadding, installUnderline, isTyping, type BorderEdge } from "./editor.ts";
 import { paintBorderList, paintListRow } from "./paint.ts";
+import type { VisualRow } from "./project-ranges.ts";
 import { DEFAULT_TYOP_SETTINGS, type SuggestionPlace } from "./settings.ts";
 import { createSpellFixes } from "./spell-fix.ts";
 import { createLatestScan } from "./spell-render-state.ts";
@@ -45,6 +46,23 @@ function borderEdge(place: SuggestionPlace): BorderEdge | undefined {
 
 function rowPlacement(place: SuggestionPlace): RowPlacement | undefined {
   return place === "row-above" ? "aboveEditor" : place === "row-below" ? "belowEditor" : undefined;
+}
+
+// Pi 1.8 wraps logical lines independently but only exposes a whole-editor map.
+// Use a fresh editor so setText neither touches the draft nor retains edits in undo.
+export function createPiLineWrapper(tui: Parameters<EditorFactory>[0], theme: Parameters<EditorFactory>[1]) {
+  return (line: string, width: number): readonly VisualRow[] | undefined => {
+    try {
+      const scratch = new PiEditor(tui, theme);
+      scratch.setText(line);
+      if (scratch.getText() !== line) return undefined; // Pi normalizes tabs and line endings.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The same private Pi method used by installUnderline.
+      const layout = scratch as unknown as { buildVisualLineMap(width: number): VisualRow[] };
+      return layout.buildVisualLineMap(width);
+    } catch {
+      return undefined; // Let the live editor supply the full map.
+    }
+  };
 }
 
 /** Own the factory wrapper and the render patch on its current editor instance. */
@@ -175,6 +193,8 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
             requestRender: redraw,
             stillCurrent,
             scheduler,
+            // A delegated editor may use different wrapping or segmentation.
+            ...(!current && { wrapLine: createPiLineWrapper(tui, theme) }),
             border(at, border, lines) {
               if (at !== edge) return border;
               lastBorder = border;

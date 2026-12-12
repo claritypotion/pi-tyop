@@ -4,6 +4,7 @@ import { stripVTControlCharacters } from "node:util";
 import { CustomEditor } from "@earendil-works/pi-coding-agent";
 import { installUnderline } from "../src/editor.ts";
 import { paintBorderList, paintListRow, paintRow } from "../src/paint.ts";
+import { createPiLineWrapper } from "../src/pi-editor-host.ts";
 import { scanMisspellings, MAX_DRAFT_UNITS } from "../src/scan.ts";
 import { createLatestScan } from "../src/spell-render-state.ts";
 
@@ -194,17 +195,66 @@ test("a tail edit outside the scan prefix reuses the prefix layout and scan", as
   assert.equal(lookups, 1);
 });
 
-test("real Pi rewraps a collapsed paste made literal without changing the raw text", async () => {
-  const { idle, checker } = manualWorker();
+function realEditor() {
   type Args = ConstructorParameters<typeof CustomEditor>;
   const theme: Args[1] = {
     borderColor: plain,
     selectList: { selectedPrefix: plain, selectedText: plain, description: plain, scrollInfo: plain, noMatch: plain },
   };
-  const tui = { terminal: { rows: 30 }, requestRender() {} };
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Only the terminal height and redraw hook are used.
+  const tui = { terminal: { rows: 30 }, requestRender() {} } as Args[0];
   const keys = { matches: () => false };
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Narrow headless fixtures for Pi's nominal classes.
-  const editor = new CustomEditor(tui as Args[0], theme, keys as unknown as Args[2], { paddingX: 0 });
+  const editor = new CustomEditor(tui, theme, keys as unknown as Args[2], { paddingX: 0 });
+  return { editor, wrap: createPiLineWrapper(tui, theme) };
+}
+
+const markChekc = async (sample: string) => scanMisspellings(sample, word => word !== "chekc");
+
+test("rewrapping one edited line matches Pi's full map through scrolling and changes in row count", async () => {
+  const { editor, wrap } = realEditor();
+  const { editor: reference } = realEditor();
+  const edits: string[] = [];
+  assert.ok(installUnderline(editor, () => markChekc, fixedRevision, {
+    ...noRedraw, scheduler: createLatestScan(0),
+    wrapLine(line, width) {
+      edits.push(line);
+      return wrap(line, width);
+    },
+  }));
+  assert.ok(installUnderline(reference, () => markChekc, fixedRevision, { ...noRedraw, scheduler: createLatestScan(0) }));
+  async function compare(text: string, width: number) {
+    editor.setText(text);
+    reference.setText(text);
+    assert.deepEqual(editor.render(width), reference.render(width));
+    await Promise.resolve();
+    const rows = editor.render(width);
+    assert.deepEqual(rows, reference.render(width));
+    assert.ok(rows.some(row => row.includes(u("chekc"))));
+  }
+
+  const long = "correct ".repeat(400);
+  const middle = "🙂 e\u0301 言語 chekc ".repeat(3);
+  await compare(`${long}\n\nchekc `, 25);
+  await compare(`${long}\n${middle}\nchekc `, 25);
+  await compare(`${long}\n\nchekc `, 25);
+  assert.deepEqual(edits, [middle, ""]);
+
+  await compare(`${long}\nnew width\nchekc `, 30);
+  await compare(`${long}\ntwo\nchekc lines `, 30);
+  await compare(`${long}\ntwo\nextra\nchekc lines `, 30);
+  await compare(`${long}\ntwo\n[paste #1 1001 chars]\nchekc lines `, 30);
+  await compare(`${long}\ntwo\nextra\nchekc lines `, 30);
+  const short = "correct ".repeat(8);
+  await compare(`${short}\nchekc `, 30);
+  await compare(`${short}\nchekc again `, 30);
+  assert.deepEqual(edits, [middle, ""], "ambiguous changes and short drafts use the full map");
+  assert.equal(wrap("a\tb", 30), undefined, "a scratch editor must preserve the source exactly");
+});
+
+test("real Pi rewraps a collapsed paste made literal without changing the raw text", async () => {
+  const { idle, checker } = manualWorker();
+  const { editor } = realEditor();
   const paste = "x".repeat(1001);
   editor.setText("chekc ");
   editor.handleInput(`\x1b[200~${paste}\x1b[201~`);

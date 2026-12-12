@@ -6,6 +6,7 @@ import { setImmediate as afterPoll, setTimeout as sleep } from "node:timers/prom
 import { CustomEditor } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_DICTIONARY_IDS } from "../src/dictionary.ts";
 import { installUnderline } from "../src/editor.ts";
+import { createPiLineWrapper } from "../src/pi-editor-host.ts";
 import { MAX_DRAFT_UNITS } from "../src/scan.ts";
 import { createLatestScan } from "../src/spell-render-state.ts";
 import { loadSpellWorker } from "../src/spell-worker-client.ts";
@@ -46,6 +47,7 @@ const width = 80;
 const repeatFrames = 160;
 const keyDelayMs = 10;
 const uncappedScans = process.argv.includes("--uncapped-scans");
+const fullMaps = process.argv.includes("--full-maps");
 const delayResolution = 2;
 const typed = " Please chekc the speling. ";
 const example = "Could you chekc the colour and rewrite this sentence without changing `someFunction()`?\n"
@@ -64,7 +66,7 @@ const workloads = [
 ] as const;
 type Workload = typeof workloads[number];
 type Mode = "bare" | "spell";
-const counts = () => ({ frames: 0, maps: 0, scans: 0, replies: 0, checks: 0, requests: 0, asyncFrames: 0 });
+const counts = () => ({ frames: 0, maps: 0, lineMaps: 0, scans: 0, replies: 0, checks: 0, requests: 0, asyncFrames: 0 });
 const timings = () => ({ map: 0, paint: 0, scan: 0, rtt: 0, input: 0 });
 const plain = (text: string) => text;
 
@@ -129,8 +131,17 @@ function fixture(draft: string, { position }: Workload, mode: Mode) {
       pending = reply;
       return reply;
     };
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Same headless TUI as the live editor.
+    const wrap = createPiLineWrapper(tui as Args[0], theme);
+    const wrapLine = (line: string, mapWidth: number) => {
+      calls.lineMaps++;
+      const start = performance.now();
+      try { return wrap(line, mapWidth); }
+      finally { time.map += performance.now() - start; }
+    };
     assert.ok(installUnderline(editor, () => check, () => 0, {
       requestRender,
+      ...(!fullMaps && { wrapLine }),
       scheduler: createLatestScan(uncappedScans ? 0 : undefined),
       onPaintTiming(elapsedMs) { time.paint += elapsedMs; },
     }));
@@ -260,7 +271,7 @@ console.log(`Stable: ${repeatFrames} frames. Paced: ${typed.length} keys with ${
 console.log(`Scan scheduler: ${uncappedScans ? "uncapped (one in flight)" : "default cadence"}.`);
 console.log("Wall/CPU/counts include settle (trailing scan, outstanding RPCs and coalesced redraws); settle ms starts after the last input frame.");
 console.log("Each key renders synchronously (key p95 = handleInput + render); input is handleInput only. Async requests queue at most one extra frame per turn, subsumed by an input frame if one comes first.");
-console.log("Map = buildVisualLineMap on either path (not Pi's render wrapping); paint = adapter map + projection/decoration, including reply comparisons. These timings overlap.");
+console.log(`Map = live editor maps + single-line maps (including scratch editor setup, ${fullMaps ? "disabled" : "enabled"}). Paint includes map time, projection and decoration, including reply comparisons.`);
 console.log("Scan = worker's scanMisspellings elapsed time (includes dictionary checks); RPC also includes messaging, queueing and waiting for main-thread reply delivery. Totals overlap wall/CPU.");
 console.log(`Loop max is main-thread timer lateness above a ${delayResolution} ms interval; coarse/noisy, often one sample for an unyielding batch, not key latency.`);
 console.log("Shared warm worker/cache after startup; checks count cache misses. Process CPU includes all threads and GC. Headless scheduling approximates redraw coalescing, not Pi's terminal event/render loop.");

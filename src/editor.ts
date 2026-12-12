@@ -18,6 +18,8 @@ type RenderIssue = "unsupported-host" | "unpaintable-row" | "scanner-failure";
 type RenderOptions = {
   requestRender(): void;
   scheduler?: ReturnType<typeof createLatestScan>;
+  /** Only when a single logical line wraps exactly as it would in the live editor. */
+  wrapLine?(this: void, line: string, width: number): readonly VisualRow[] | undefined;
   /** Revalidate after host layout hooks, just before handing work to the scanner. */
   stillCurrent?(): boolean;
   /** Report each kind once per attachment, without including editor contents. */
@@ -63,6 +65,32 @@ function prefixMayContainPaste({ lines, starts }: DraftSnapshot): boolean {
   return starts.some((_, i) => mayContainPasteMarker(lines[i] ?? ""));
 }
 
+type CachedLayout = { prefix: readonly string[]; width: number; rows: readonly VisualRow[] };
+
+// On short drafts, creating a separate Pi editor can cost more than rewrapping.
+const MIN_REUSED_UNITS = 2048;
+
+function rewrapEdit({ prefix, width, rows }: CachedLayout, { lines, sample }: DraftSnapshot,
+  wrapLine: NonNullable<RenderOptions["wrapLine"]>): readonly VisualRow[] | undefined {
+  if (sample.length < MIN_REUSED_UNITS || rows.length === prefix.length) return undefined;
+  const changed = prefix.findIndex((line, i) => line !== lines[i]);
+  const line = lines[changed];
+  if (line === undefined || sample.length - line.length < MIN_REUSED_UNITS) return undefined;
+  for (let i = changed + 1; i < prefix.length; i++) {
+    if (prefix[i] !== lines[i]) return undefined;
+  }
+  const first = rows.findIndex(row => row.logicalLine === changed);
+  if (first < 0) return undefined;
+  let end = first + 1;
+  while (rows[end]?.logicalLine === changed) end++;
+  // Pi already skips word wrapping for lines that fit. Save at least one other wrap.
+  if (rows.length - (end - first) === prefix.length - 1) return undefined;
+  const replacement = wrapLine(line, width);
+  if (!replacement?.length) return undefined;
+  const edited = replacement.map(({ startCol, length }) => ({ logicalLine: changed, startCol, length }));
+  return rows.slice(0, first).concat(edited, rows.slice(end));
+}
+
 // Pi 1.8 has no decoration API. Wrap rendering only; don't take ownership of
 // terminal input or the editor's onChange callback.
 export function installUnderline(
@@ -98,7 +126,7 @@ export function installUnderline(
     const timePaint = options.onPaintTiming;
     let attached = true;
     let draft: DraftSnapshot | undefined;
-    let mapped: { prefix: readonly string[]; width: number; rows: readonly VisualRow[] } | undefined;
+    let mapped: CachedLayout | undefined;
     const readDraft = () => draft = snapshotDraft(getLines.call(editor), MAX_LAYOUT_UNITS, draft);
     const scan = options.scheduler ?? createLatestScan();
     function readCurrent(): ScanTarget | undefined {
@@ -208,15 +236,19 @@ export function installUnderline(
       typing: Typing | undefined,
     ): readonly string[] {
       const { lines, starts } = current;
-      let layout = mapped?.width === lastWidth && mapped.prefix.length === starts.length && matchesPrefix(mapped.prefix, lines)
-        ? mapped.rows : undefined;
+      const previous = mapped?.width === lastWidth && mapped.prefix.length === starts.length ? mapped : undefined;
+      let layout = previous && matchesPrefix(previous.prefix, lines) ? previous.rows : undefined;
       if (!layout) {
-        const all = layoutFor(lastWidth);
-        const tail = all.findIndex((row) => row.logicalLine >= starts.length);
-        layout = tail < 0 ? all : all.slice(0, tail);
         // Tail edits cannot rewrap this prefix, but Pi can change its registry of
         // atomic paste markers without changing the text. Only cache marker-free prefixes.
-        mapped = prefixMayContainPaste(current) ? undefined : { prefix: lines.slice(0, starts.length), width: lastWidth, rows: layout };
+        const paste = prefixMayContainPaste(current);
+        if (!paste && previous && options.wrapLine) layout = rewrapEdit(previous, current, options.wrapLine);
+        if (!layout) {
+          const all = layoutFor(lastWidth);
+          const tail = all.findIndex((row) => row.logicalLine >= starts.length);
+          layout = tail < 0 ? all : all.slice(0, tail);
+        }
+        mapped = paste ? undefined : { prefix: lines.slice(0, starts.length), width: lastWidth, rows: layout };
       }
       if (scrollOffset >= layout.length) return rows;
       const paddingX = readPadding();
