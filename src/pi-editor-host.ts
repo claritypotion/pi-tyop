@@ -1,7 +1,8 @@
 import { CustomEditor, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { installUnderline, isTyping } from "./editor.ts";
-import { paintBorderList } from "./paint.ts";
+import { clampPadding, installUnderline, isTyping, type BorderEdge } from "./editor.ts";
+import { paintBorderList, paintListRow } from "./paint.ts";
+import { DEFAULT_TYOP_SETTINGS, type SuggestionPlace } from "./settings.ts";
 import { createSpellFixes } from "./spell-fix.ts";
 import { createLatestScan } from "./spell-render-state.ts";
 import type { SpellSession } from "./spell-session.ts";
@@ -9,8 +10,13 @@ import type { SpellSession } from "./spell-session.ts";
 type UI = ExtensionContext["ui"];
 type EditorFactory = NonNullable<ReturnType<UI["getEditorComponent"]>>;
 type Editor = ReturnType<EditorFactory>;
-/** What a fix reads from the editor. Pi's own editor has the first three and pi-vim adds `getMode`; other components may have none. */
-type Draft = { getLines(): string[]; getCursor(): { line: number; col: number }; isShowingAutocomplete(): boolean; getMode(): string };
+/** What a fix reads from the editor. Pi's own editor has all but `getMode`, which pi-vim adds; other components may have none. */
+type Draft = {
+  getLines(): string[]; getCursor(): { line: number; col: number }; isShowingAutocomplete(): boolean; getMode(): string;
+  getPaddingX(): number;
+};
+type List = { words: readonly string[]; selected: number };
+type RowPlacement = "aboveEditor" | "belowEditor";
 
 /**
  * Pi 1.8 has no public call that replaces a range of the draft, and `setText` would drop collapsed
@@ -26,8 +32,19 @@ type DraftWriter = {
   onChange(text: string): void;
 };
 
-function paintList(row: string, { words, selected }: { words: readonly string[]; selected: number }): string {
-  return paintBorderList(row, words.map((text) => ({ text, width: visibleWidth(text) })), selected);
+// Pi keeps one widget per key; this one is the list's own row.
+const ROW_KEY = "tyop-suggestions";
+
+function items({ words }: List) {
+  return words.map((text) => ({ text, width: visibleWidth(text) }));
+}
+
+function borderEdge(place: SuggestionPlace): BorderEdge | undefined {
+  return place === "top-border" ? "top" : place === "bottom-border" ? "bottom" : undefined;
+}
+
+function rowPlacement(place: SuggestionPlace): RowPlacement | undefined {
+  return place === "row-above" ? "aboveEditor" : place === "row-below" ? "belowEditor" : undefined;
 }
 
 /** Own the factory wrapper and the render patch on its current editor instance. */
@@ -38,9 +55,63 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
   let instance: { published: EditorFactory | undefined; editor?: Editor } | undefined;
   let attachment: ReturnType<typeof installUnderline>;
   let requestRender: (() => void) | undefined;
-  // The top border as Pi last drew it, to tell whether a list fits there.
+  let place = DEFAULT_TYOP_SETTINGS.suggestionPlace;
+  let edge = borderEdge(place);
+  // The list's border as Pi last drew it, to tell whether a list fits there.
   let lastBorder: string | undefined;
+  // The list's own row as registered with Pi, and the width Pi last gave it.
+  let row: { ui: UI; placement: RowPlacement; width?: number } | undefined;
   let closed = false;
+
+  /** The list on a row of its own at `width`, lined up with the draft. Undefined if it cannot fit. */
+  function paintRow(list: List, width: number): string | undefined {
+    const editor: (Editor & Partial<Draft>) | undefined = instance?.editor;
+    const padding = editor?.getPaddingX?.();
+    const indent = padding !== undefined && Number.isInteger(padding) && padding >= 0 ? clampPadding(padding, width) : 0;
+    return paintListRow(items(list), list.selected, width, indent);
+  }
+
+  /** Pi renders this on every frame. It takes no space, and reads no draft, unless a word is being fixed. */
+  function renderRow(width: number): string[] {
+    try {
+      if (row) row.width = width;
+      if (!fixes.listing || !row || !session.active || checkAttachment(row.ui) !== "ready") return [];
+      const editor: (Editor & Partial<Draft>) | undefined = instance?.editor;
+      if (typeof editor?.getLines !== "function" || typeof editor.getCursor !== "function") return [];
+      const list = fixes.list(editor.getLines(), editor.getCursor());
+      const painted = list && paintRow(list, width);
+      return painted === undefined ? [] : [painted];
+    } catch {
+      return []; // Like the render wrapper: a failure here must not break Pi's frame.
+    }
+  }
+
+  /** Give the list a row of its own while a row is its place and an editor is attached; otherwise take the row away. */
+  function syncRow(ui: UI | undefined) {
+    const placement = attachment && !closed ? rowPlacement(place) : undefined;
+    if (row && row.placement !== placement) {
+      const { ui: owner } = row;
+      row = undefined;
+      try { owner.setWidget(ROW_KEY, undefined); } catch { /* Pi has already dropped this session's widgets. */ }
+    }
+    if (!placement || row || !ui) return;
+    try {
+      // A widget with no lines adds no row: Pi's spacer above the editor is there with or without it.
+      ui.setWidget(ROW_KEY, () => ({ render: renderRow, invalidate() {} }), { placement });
+      row = { ui, placement };
+    } catch { /* No row: the list falls back to a notice. */ }
+  }
+
+  /** Whether the list's place can show `list` now, and each of its words once that word is the one written. */
+  function shows(list: List): boolean {
+    const all = items(list);
+    const width = row?.width;
+    const border = lastBorder;
+    const fits = rowPlacement(place)
+      ? (selected: number) => width !== undefined && paintRow({ ...list, selected }, width) !== undefined
+      : (selected: number) => border !== undefined && paintBorderList(border, all, selected) !== border;
+    return fits(-1) && all.every((_, index) => fits(index));
+  }
 
   function releaseInstance() {
     const previous = attachment;
@@ -54,6 +125,7 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
   function retireFactory() {
     factory = undefined;
     releaseInstance();
+    syncRow(undefined); // No editor of ours is left to list for.
   }
 
   function checkAttachment(ui: UI): "ready" | "editor-replaced" | "unsupported-editor" {
@@ -94,6 +166,7 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
           if (!owner || factory !== wrapper) return base;
           releaseInstance();
           instance = owner;
+          const draft: Editor & Partial<Draft> = base;
           const stillCurrent = () => instance === owner && checkAttachment(ui) === "ready";
           const redraw = () => { if (stillCurrent()) tui.requestRender(); };
           // Direct replacements need not call our factory at all. Check also
@@ -102,10 +175,14 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
             requestRender: redraw,
             stillCurrent,
             scheduler,
-            border(row, lines, cursor) {
-              lastBorder = row;
-              const list = fixes.list(lines, cursor);
-              return list ? paintList(row, list) : row;
+            border(at, border, lines) {
+              if (at !== edge) return border;
+              lastBorder = border;
+              // No fix under way: nothing more to read on this frame.
+              if (!fixes.listing) return border;
+              const cursor = draft.getCursor?.();
+              const list = cursor && fixes.list(lines, cursor);
+              return list ? paintBorderList(border, items(list), list.selected) : border;
             },
             onDiagnostic(issue) {
               if (!session.active) return;
@@ -117,6 +194,8 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
             requestRender = redraw;
             owner.editor = base;
           }
+          // Here, not in `attach`: Pi also calls this factory when it rebuilds the editor.
+          syncRow(ui);
           return base;
         };
         factory = wrapper;
@@ -152,14 +231,12 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
       if (!found || closed || instance !== owner || checkAttachment(ui) !== "ready") return;
       if (found === "listed") {
         requestRender?.();
-        // The border may be showing a working status or scroll count, or be too narrow. A suggestion
-        // must not be written unseen, so the list goes into a notice.
+        // The list's place may have no room: a border full of a working status or scroll count, or a
+        // narrow terminal. A suggestion must not be written unseen, so the list goes into a notice.
         const list = fixes.list(getLines.call(editor), getCursor.call(editor));
         // The cursor left the word during the lookup, so nothing shows the list: the next press asks again.
         if (!list) fixes.forget();
-        else if (lastBorder === undefined || paintList(lastBorder, list) === lastBorder) {
-          ui.notify(`Suggestions: ${list.words.join(", ")}`, "info");
-        }
+        else if (!shows(list)) ui.notify(`Suggestions: ${list.words.join(", ")}`, "info");
         return;
       }
       if ("unknown" in found) {
@@ -181,6 +258,18 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
       state.cursorLine = next.cursor.line;
       setCursorCol.call(editor, next.cursor.col);
       editor.onChange?.(editor.getText());
+      requestRender?.();
+    },
+    /** Move the suggestion list. It applies to the next frame, without a reload. */
+    setPlace(ui: UI, next: SuggestionPlace) {
+      if (closed || next === place) return;
+      place = next;
+      edge = borderEdge(next);
+      lastBorder = undefined;
+      // A list was checked against the old place only (pi-vim can run /tyop over a live draft): the next
+      // press lists again, and one already on its way writes nothing.
+      fixes.forget();
+      syncRow(ui);
       requestRender?.();
     },
     redraw() {

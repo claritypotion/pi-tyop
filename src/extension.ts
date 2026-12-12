@@ -174,6 +174,12 @@ export function registerTyop(pi: ExtensionAPI, load: ConstructorParameters<typeo
   });
   const editor = createPiEditorHost(session);
 
+  /** Take settings as read from the file. The suggestion list moves at once; dictionaries wait for the caller. */
+  function adopt(ui: UI, next: typeof settings) {
+    settings = next;
+    editor.setPlace(ui, next.suggestionPlace);
+  }
+
   function startInBackground(ui: UI, action: "on" | "sync-selection", announce = false) {
     void setActivation(session, editor, ui, action, settings.dictionaries, announce).catch(() => {
       if (!session.closed) ui.notify("Could not enable spell underlines. Retry with /tyop on.", "error");
@@ -187,7 +193,7 @@ export function registerTyop(pi: ExtensionAPI, load: ConstructorParameters<typeo
     sessionUI = ui;
     const saved = await readGlobalSettings(ui, globalPath);
     if (session.closed) return;
-    settings = saved ?? DEFAULT_TYOP_SETTINGS;
+    adopt(ui, saved ?? DEFAULT_TYOP_SETTINGS);
     if (settings.enabled) {
       // Install the dormant render wrapper now, but don't gate Pi startup on
       // worker readiness. SpellSession owns and cancels the detached request.
@@ -204,7 +210,7 @@ export function registerTyop(pi: ExtensionAPI, load: ConstructorParameters<typeo
   async function configure(ui: UI) {
     const saved = await readGlobalSettings(ui, globalPath);
     if (session.closed) return;
-    if (saved) settings = saved;
+    if (saved) adopt(ui, saved);
     const choices = await systemDictionaryChoices(settings.dictionaries, session.skippedDictionaries);
     if (session.closed) return;
     const effectiveState = () => editor.checkAttachment(ui) === "ready" ? session.activationState : "off";
@@ -212,7 +218,7 @@ export function registerTyop(pi: ExtensionAPI, load: ConstructorParameters<typeo
       if (session.closed) return undefined;
       const result = await updateSettingsFile(globalPath, change);
       if (!session.closed) {
-        settings = result.settings;
+        adopt(ui, result.settings);
         if (result.status === "saved") {
           ui.notify(change.kind !== "suggestion-key" ? "Global defaults saved"
             : settings.suggestionKey === activeKey ? "Suggestion key saved" : "Suggestion key saved. Run /reload to use it.", "info");

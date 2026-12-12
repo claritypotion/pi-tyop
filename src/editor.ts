@@ -22,17 +22,23 @@ type RenderOptions = {
   stillCurrent?(): boolean;
   /** Report each kind once per attachment, without including editor contents. */
   onDiagnostic?(issue: RenderIssue): void;
-  /** Rewrite the top border row for this draft and cursor, or return it unchanged. */
-  border?(row: string, lines: readonly string[], cursor: { line: number; col: number }): string;
+  /** Rewrite the editor's top or bottom border row for this draft, or return it unchanged. Called for both on every frame. */
+  border?(edge: BorderEdge, row: string, lines: readonly string[]): string;
   /** Benchmark only: elapsed time projecting/painting ranges, including map construction on a miss. */
   onPaintTiming?(this: void, elapsedMs: number): void;
 };
 
+export type BorderEdge = "top" | "bottom";
 type UnderlineAttachment = { reset(): void; detach(): void };
 
 /** Whether the cursor sits between characters, as when typing. `mode` is pi-vim's; stock Pi has none and always types. */
 export function isTyping(mode: string | undefined): boolean {
   return mode === undefined || mode === "insert" || mode === "replace";
+}
+
+/** The side padding Pi 1.8's editor uses at `width`: its setting, less on a terminal too narrow for it. */
+export function clampPadding(paddingX: number, width: number): number {
+  return Math.min(paddingX, Math.max(0, Math.floor((width - 1) / 2)));
 }
 
 // Pi's private map wraps the whole buffer, not just the scanned prefix.
@@ -177,11 +183,20 @@ export function installUnderline(
         provisional = scan.rangesFor(target, { readCurrent, complete });
         painted = paint(provisional);
         if (inline) complete(...inline);
-        // Keep `painted` as it is: a completed scan compares its rows against it.
+        if (!options.border) return painted;
+        // Pi puts the bottom border after the visible text; completion rows may follow it.
+        const last = count + 1;
         const top = painted[0];
-        const cursor = options.border && editor.getCursor?.();
-        const border = top !== undefined && cursor ? options.border?.(top, current.lines, cursor) : top;
-        return border === top || border === undefined ? painted : [border, ...painted.slice(1)];
+        const bottom = painted[last];
+        if (top === undefined || bottom === undefined) return painted;
+        const newTop = options.border("top", top, current.lines);
+        const newBottom = options.border("bottom", bottom, current.lines);
+        if (newTop === top && newBottom === bottom) return painted;
+        // Keep `painted` as it is: a completed scan compares its rows against it.
+        const framed = [...painted];
+        framed[0] = newTop;
+        framed[last] = newBottom;
+        return framed;
       } catch {
         unsupported();
         return rows;
@@ -209,7 +224,7 @@ export function installUnderline(
         unsupported();
         return rows;
       }
-      const padding = Math.min(paddingX, Math.max(0, Math.floor((width - 1) / 2)));
+      const padding = clampPadding(paddingX, width);
       const projected = projectRanges(lines, starts, ranges, layout, { offset: scrollOffset, count }, padding, typing);
       if (!projected) {
         unsupported();

@@ -6,8 +6,8 @@ type Cursor = { line: number; col: number };
 type Suggest = (sample: string, offset: number) => Promise<Suggestion | undefined>;
 /** Replace columns `start` to `end` of `line` with `candidates[index]`. The original word is the last candidate. */
 type Fix = { line: number; start: number; end: number; candidates: readonly string[]; index: number };
-/** A fix, and the draft and cursor it was worked out for. */
-type FoundFix = { text: string; cursor: Cursor; fix: Fix };
+/** A fix, the draft and cursor it was worked out for, and how many fixes `forget` had ended by then. */
+type FoundFix = { text: string; cursor: Cursor; fix: Fix; ended: number };
 
 /**
  * Works out fixes for the misspelling at the cursor. The first request only lists the suggestions;
@@ -16,6 +16,7 @@ type FoundFix = { text: string; cursor: Cursor; fix: Fix };
 export function createSpellFixes() {
   // The word being fixed, and which candidate the draft holds now.
   let applied: { text: string; fix: Fix } | undefined;
+  let ended = 0;
   return {
     /**
      * The next fix at the cursor; "listed" for a misspelling whose suggestions are now on show; the word
@@ -28,7 +29,7 @@ export function createSpellFixes() {
         const { fix } = applied;
         const end = fix.start + (fix.candidates[fix.index] ?? "").length;
         if (cursor.line === fix.line && cursor.col >= fix.start && cursor.col <= end) {
-          return { text, cursor, fix: { ...fix, end, index: (fix.index + 1) % fix.candidates.length } };
+          return { text, cursor, ended, fix: { ...fix, end, index: (fix.index + 1) % fix.candidates.length } };
         }
       }
       const draft = snapshotDraft(lines, MAX_LAYOUT_UNITS);
@@ -46,6 +47,11 @@ export function createSpellFixes() {
       return "listed";
     },
 
+    /** Whether a word is being fixed. Cheap: a frame with no fix under way asks nothing else. */
+    get listing(): boolean {
+      return applied !== undefined;
+    },
+
     /**
      * The suggestions for the word at the cursor while it is being fixed, and which one the draft holds
      * (-1 for the original). Any other edit ends the fix: the same text typed again starts from the list.
@@ -59,18 +65,20 @@ export function createSpellFixes() {
       return { words, selected: index < words.length ? index : -1 };
     },
 
-    /** Start over: the suggestions that `find` listed were never shown. */
+    /** Start over: the suggestions that `find` listed are not on show. A fix found before this is no longer written. */
     forget(): void {
       applied = undefined;
+      ended++;
     },
 
     /**
      * The draft with a found fix written in, and where the cursor goes: after the word, or on its last
      * character when `onWord` (a block cursor, as in pi-vim's Normal mode). Undefined if the draft or
-     * cursor has changed since the fix was found.
+     * cursor has changed since the fix was found, or `forget` has ended it.
      */
     write(found: FoundFix, lines: readonly string[], cursor: Cursor, onWord: boolean): { lines: string[]; cursor: Cursor } | undefined {
-      if (found.cursor.line !== cursor.line || found.cursor.col !== cursor.col || found.text !== lines.join("\n")) return undefined;
+      if (found.ended !== ended || found.cursor.line !== cursor.line || found.cursor.col !== cursor.col
+        || found.text !== lines.join("\n")) return undefined;
       const { fix } = found;
       const word = fix.candidates[fix.index] ?? "";
       const line = lines[fix.line] ?? "";

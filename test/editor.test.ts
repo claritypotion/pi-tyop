@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { CustomEditor } from "@earendil-works/pi-coding-agent";
 import { installUnderline } from "../src/editor.ts";
-import { paintBorderList, paintRow } from "../src/paint.ts";
+import { paintBorderList, paintListRow, paintRow } from "../src/paint.ts";
 import { scanMisspellings, MAX_DRAFT_UNITS } from "../src/scan.ts";
 import { createLatestScan } from "../src/spell-render-state.ts";
 
@@ -494,7 +494,7 @@ test("oversized uncollapsed drafts do not trigger additional wrapping or checks"
 });
 
 
-test("a list is written into a plain border, keeping its width and color, and never over other content", () => {
+test("a list is written into the longest free stretch of a border, keeping its width and colors, and never over other content", () => {
   const items = ["check", "cheek", "chalk"].map((text) => ({ text, width: text.length }));
   const dim = "\x1b[38;5;240m";
   const row = (width: number) => `${dim}${"─".repeat(width)}\x1b[39m`;
@@ -508,9 +508,37 @@ test("a list is written into a plain border, keeping its width and color, and ne
   assert.equal(stripVTControlCharacters(paintBorderList(row(10), items, 0)), "── check ─");
   assert.equal(paintBorderList(row(9), items, 0), row(9), "no room");
   assert.equal(paintBorderList(row(30), [], -1), row(30));
-  for (const taken of [`${dim}─── ↑ 3 more ${"─".repeat(17)}\x1b[39m`, `${dim}${"─".repeat(22)} INSERT ─\x1b[39m`, "plain text", `\x1b]0;title\x07${"─".repeat(30)}`]) {
-    assert.equal(paintBorderList(taken, items, 0), taken);
-  }
   const wide = [{ text: "日本", width: 4 }, { text: "語", width: 2 }];
   assert.equal(stripVTControlCharacters(paintBorderList("─".repeat(14), wide, -1)), "── 日本  語 ──");
+  // An item too wide to show is passed over for the selected one, but never for an unseen one.
+  const long = [{ text: "checkerboards", width: 13 }, { text: "chalk", width: 5 }];
+  assert.equal(stripVTControlCharacters(paintBorderList(row(14), long, 1)), "── chalk ─────");
+  assert.equal(paintBorderList(row(14), long, -1), row(14));
+  assert.equal(paintBorderList(row(14), long, 0), row(14));
+
+  // What a border already says stays: Pi's scroll count, pi-vim's mode, Pi's working status.
+  const scroll = `${dim}─── ↑ 3 more ${"─".repeat(17)}\x1b[39m`;
+  assert.equal(paintBorderList(scroll, items, 0), `${dim}─── ↑ 3 more ── \x1b[39m\x1b[7mcheck\x1b[27m  cheek${dim} ─\x1b[39m`);
+  const mode = `${dim}${"─".repeat(22)}\x1b[0m\x1b[1m INSERT \x1b[0m${dim}─\x1b[39m`;
+  assert.equal(paintBorderList(mode, items, -1), `${dim}── \x1b[39mcheck  cheek${dim} ${"─".repeat(6)}\x1b[0m\x1b[1m INSERT \x1b[0m${dim}─\x1b[39m`);
+  const status = `${dim}── \x1b[39m\x1b[36m⠋ Working\x1b[39m${dim} ${"─".repeat(18)}\x1b[39m`;
+  const working = paintBorderList(status, items, -1);
+  assert.equal(stripVTControlCharacters(working), "── ⠋ Working ── check  cheek ──");
+  assert.ok(working.endsWith(`cheek${dim}\x1b[39m\x1b[36m\x1b[39m${dim} ──\x1b[39m`), "the border's color comes back after the list");
+  // After a full reset there is nothing to put back.
+  const reset = `${dim}───\x1b[0m label ${"─".repeat(20)}`;
+  assert.equal(paintBorderList(reset, items, -1), `${dim}───\x1b[0m label ── \x1b[39mcheck  cheek ${"─".repeat(4)}`);
+  for (const taken of [`${dim}─── ↑ 3 more ${"─".repeat(9)}\x1b[39m`, "plain text", `\x1b]0;title\x07${"─".repeat(30)}`, `${"─".repeat(30)}\x1b[2K`]) {
+    assert.equal(paintBorderList(taken, items, 0), taken);
+  }
+});
+
+test("a list on a row of its own is indented like the draft and never wider than the row", () => {
+  const items = ["check", "cheek", "chalk"].map((text) => ({ text, width: text.length }));
+  assert.equal(paintListRow(items, 1, 30, 1), " check  \x1b[7mcheek\x1b[27m  chalk");
+  assert.equal(paintListRow(items, -1, 19, 0), "check  cheek  chalk");
+  assert.equal(paintListRow(items, -1, 18, 0), "check  cheek");
+  assert.equal(paintListRow(items, 2, 14, 1), " cheek  \x1b[7mchalk\x1b[27m", "the selected item stays in view");
+  assert.equal(paintListRow(items, 0, 6, 1), undefined, "no room");
+  assert.equal(paintListRow([], -1, 30, 0), undefined);
 });

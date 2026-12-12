@@ -178,8 +178,10 @@ test("a layout getter that replaces the editor cannot submit a stale scan", () =
   app.host.close();
 });
 
-test("a fix is written in a real Pi editor: in place, cycling on repeat, and undone by Pi's undo", async () => {
+/** A real Pi editor behind the parts of Pi's UI the host calls, with the widgets it registers. */
+function piEditor() {
   type Args = ConstructorParameters<typeof CustomEditor>;
+  type Widget = Parameters<UI["setWidget"]>[1];
   const theme: Args[1] = {
     borderColor: plain,
     selectList: { selectedPrefix: plain, selectedText: plain, description: plain, scrollInfo: plain, noMatch: plain },
@@ -190,7 +192,7 @@ test("a fix is written in a real Pi editor: in place, cycling on repeat, and und
   const editor = new CustomEditor(tui as Args[0], theme, keys as unknown as Args[2], { paddingX: 0 });
   let factory: Factory | undefined = () => editor;
   const notices: string[] = [];
-  const fileCompletions: string[] = [];
+  const widgets = new Map<string, { placement: string | undefined; render(width: number): readonly string[] }>();
   const ui = {
     getEditorText: () => editor.getText(),
     getEditorComponent: () => factory,
@@ -199,13 +201,25 @@ test("a fix is written in a real Pi editor: in place, cycling on repeat, and und
       next?.(tui as Parameters<Factory>[0], theme, keys as unknown as Parameters<Factory>[2]);
     },
     notify(message: string) { notices.push(message); },
+    setWidget(key: string, content: Widget, options?: { placement?: string }) {
+      widgets.delete(key);
+      if (typeof content !== "function") return;
+      const component = content(tui as Parameters<typeof content>[0], undefined as unknown as Parameters<typeof content>[1]);
+      widgets.set(key, { placement: options?.placement, render: (width) => component.render(width) });
+    },
   } as unknown as UI;
+  /* oxlint-enable typescript/no-unsafe-type-assertion */
+  return { editor, ui, notices, widgets };
+}
+
+test("a fix is written in a real Pi editor: in place, cycling on repeat, and undone by Pi's undo", async () => {
+  const { editor, ui, notices } = piEditor();
+  const fileCompletions: string[] = [];
   let completions: { items: { value: string; label: string }[]; prefix: string } | null = null;
   editor.setAutocompleteProvider({
     getSuggestions: async (lines) => { fileCompletions.push(lines.join("\n")); return completions; },
     applyCompletion: (lines, cursorLine, cursorCol) => ({ lines, cursorLine, cursorCol }),
   });
-  /* oxlint-enable typescript/no-unsafe-type-assertion */
   const suggestions: Record<string, string[]> = { chekc: ["check", "cheek"], xqzvk: [] };
   let lookup: Promise<void> | undefined;
   const host = createPiEditorHost({
@@ -347,4 +361,121 @@ test("a fix is written in a real Pi editor: in place, cycling on repeat, and und
   assert.equal(editor.getText(), "Kindly check");
   assert.equal(notices.at(-1), "This Pi editor does not expose a compatible draft for spelling suggestions.");
   host.close();
+});
+
+test("the suggestion list goes where the setting says, and to a notice when that place cannot show it", async () => {
+  const { editor, ui, notices, widgets } = piEditor();
+  const host = createPiEditorHost({
+    active: true, checkerVersion: 0, checker: async () => [],
+    async suggester(sample) {
+      const start = sample.indexOf("chekc");
+      if (start >= 0) return { start, end: start + 5, words: ["check", "cheek"] };
+      const long = sample.indexOf("lnog");
+      return long < 0 ? undefined : { start: long, end: long + 4, words: ["long", "longitudinally"] };
+    },
+  });
+  const fix = () => host.fix(ui);
+  const border = "─".repeat(40);
+  const listed = `── \x1b[39mcheck  cheek ${"─".repeat(24)}`;
+  const row = () => widgets.get("tyop-suggestions")?.render(40);
+
+  // A row of its own exists only while an editor is attached, and only for a row place.
+  host.setPlace(ui, "row-below");
+  assert.equal(widgets.size, 0);
+  assert.equal(host.attach(ui), "ready");
+  assert.deepEqual([...widgets.values()].map(({ placement }) => placement), ["belowEditor"]);
+  host.setPlace(ui, "bottom-border");
+  assert.equal(widgets.size, 0, "a border needs no row");
+
+  editor.setText("Please chekc");
+  assert.deepEqual([editor.render(40)[0], editor.render(40)[2]], [border, border]);
+  await fix();
+  assert.deepEqual([editor.render(40)[0], editor.render(40)[2]], [border, listed]);
+  // Pi draws its completion list under the bottom border: the list stays in the border.
+  editor.setAutocompleteProvider({
+    getSuggestions: async () => ({ items: [{ value: "checkout", label: "checkout" }, { value: "checks", label: "checks" }], prefix: "chekc" }),
+    applyCompletion: (lines, cursorLine, cursorCol) => ({ lines, cursorLine, cursorCol }),
+  });
+  editor.handleInput("\t");
+  await setImmediate();
+  assert.equal(editor.isShowingAutocomplete(), true);
+  assert.equal(editor.render(40).length, 5);
+  assert.equal(editor.render(40)[2], listed);
+  editor.handleInput("\x1b");
+
+  // Moving the list applies at once and ends a fix under way: its list was only known to fit the old place.
+  host.setPlace(ui, "row-above");
+  assert.deepEqual([...widgets.values()].map(({ placement }) => placement), ["aboveEditor"]);
+  assert.deepEqual(row(), []);
+  assert.deepEqual([editor.render(40)[0], editor.render(40)[2]], [border, border]);
+  await fix();
+  assert.equal(editor.getText(), "Please chekc", "the next press lists again, in the new place");
+  assert.deepEqual(row(), ["check  cheek"]);
+  await fix();
+  assert.equal(editor.getText(), "Please check");
+  assert.deepEqual(row(), ["\x1b[7mcheck\x1b[27m  cheek"]);
+  editor.setPaddingX(2);
+  assert.deepEqual(row(), ["  \x1b[7mcheck\x1b[27m  cheek"], "lined up with the draft");
+  editor.setPaddingX(0);
+  editor.handleInput(" ");
+  assert.deepEqual(row(), [], "typing on takes the list, and its row, away");
+  assert.deepEqual(notices, []);
+
+  // With no fix under way the row costs a frame nothing: it does not read the draft.
+  let reads = 0;
+  const getLines = editor.getLines.bind(editor);
+  editor.getLines = () => { reads++; return getLines(); };
+  assert.deepEqual(row(), []);
+  assert.equal(reads, 0);
+
+  // A row too narrow for the list, or one Pi has not drawn yet, must not lead to a word written unseen.
+  editor.setText("Tiny chekc");
+  assert.deepEqual(widgets.get("tyop-suggestions")?.render(4), []);
+  await fix();
+  assert.deepEqual(notices, ["Suggestions: check, cheek"]);
+  assert.deepEqual(widgets.get("tyop-suggestions")?.render(4), [], "nothing wider than the row is drawn");
+  host.setPlace(ui, "row-below");
+  assert.deepEqual([...widgets.values()].map(({ placement }) => placement), ["belowEditor"], "one row, moved");
+  editor.setText("Wee chekc");
+  await fix();
+  assert.deepEqual(notices.slice(1), ["Suggestions: check, cheek"]);
+  assert.deepEqual(row(), ["check  cheek"]);
+
+  host.setPlace(ui, "top-border");
+  assert.equal(widgets.size, 0);
+  assert.equal(editor.render(40)[0], border);
+  await fix();
+  assert.equal(editor.render(40)[0], listed);
+  assert.equal(notices.length, 2);
+  // Every word is shown before it is written: one that can never fit sends the whole list to a notice.
+  editor.setText("So lnog");
+  assert.equal(editor.render(18)[0], "─".repeat(18));
+  await fix();
+  assert.equal(editor.render(18)[0], `── \x1b[39mlong ${"─".repeat(10)}`);
+  assert.deepEqual(notices.slice(2), ["Suggestions: long, longitudinally"]);
+
+  // A press already on its way when the list moves writes nothing: its list was only known to fit the old place.
+  editor.setText("Late chekc");
+  editor.render(40);
+  await fix();
+  assert.equal(editor.render(40)[0], listed);
+  const late = host.fix(ui);
+  host.setPlace(ui, "row-below");
+  await late;
+  assert.equal(editor.getText(), "Late chekc");
+  await fix();
+  assert.equal(editor.getText(), "Late chekc", "the next press lists again");
+  assert.deepEqual(notices.slice(3), ["Suggestions: check, cheek"], "in a row Pi has not drawn yet, so as a notice");
+
+  // The row goes when the editor it lists for does: on a replacement by another extension, and on close.
+  host.setPlace(ui, "row-above");
+  assert.equal(widgets.size, 1);
+  ui.setEditorComponent(() => editor);
+  assert.equal(host.checkAttachment(ui), "editor-replaced");
+  assert.equal(widgets.size, 0);
+  editor.setText("");
+  assert.equal(host.attach(ui), "ready");
+  assert.equal(widgets.size, 1);
+  host.close();
+  assert.equal(widgets.size, 0, "closing takes the row away");
 });

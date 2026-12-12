@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BUILTIN_DICTIONARY_IDS } from "../src/dictionary.ts";
-import { applySettingsChange, dictionaryLabel, parseTyopSettings, SUGGESTION_KEYS, type TyopSettings, type TyopSettingsChange } from "../src/settings.ts";
+import {
+  applySettingsChange, dictionaryLabel, parseTyopSettings, SUGGESTION_KEYS, SUGGESTION_PLACES, type TyopSettings, type TyopSettingsChange,
+} from "../src/settings.ts";
 
-const defaults = { enabled: false, dictionaries: ["en-US", "en-GB"], suggestionKey: "ctrl+." };
+const defaults: TyopSettings = { enabled: false, dictionaries: ["en-US", "en-GB"], suggestionKey: "ctrl+.", suggestionPlace: "top-border" };
 
 test("Tyop is opt-in; missing dictionary selection means both bundled dialects", () => {
   assert.deepEqual(parseTyopSettings(undefined), defaults);
@@ -11,7 +13,8 @@ test("Tyop is opt-in; missing dictionary selection means both bundled dialects",
   assert.deepEqual(parseTyopSettings({ dictionaries: ["en-GB"] }), { ...defaults, dictionaries: ["en-GB"] });
   assert.deepEqual(parseTyopSettings({ suggestionKey: "ctrl+shift+f2" }), { ...defaults, suggestionKey: "ctrl+shift+f2" });
   assert.deepEqual(parseTyopSettings({ suggestionKey: "Ctrl+pageUp" }), { ...defaults, suggestionKey: "ctrl+pageup" }, "Pi matches keys in any case");
-  assert.deepEqual(parseTyopSettings({ suggestionKey: "off", dictionaries: ["en-GB"] }), { enabled: false, dictionaries: ["en-GB"], suggestionKey: "off" });
+  assert.deepEqual(parseTyopSettings({ suggestionKey: "off", dictionaries: ["en-GB"] }), { ...defaults, dictionaries: ["en-GB"], suggestionKey: "off" });
+  for (const suggestionPlace of SUGGESTION_PLACES) assert.deepEqual(parseTyopSettings({ suggestionPlace }), { ...defaults, suggestionPlace });
 });
 
 test("copies a valid ordered dictionary selection and ignores unrelated keys", () => {
@@ -40,7 +43,8 @@ test("rejects invalid settings", () => {
     { enabled: true, dictionaries: "en-US" }, { enabled: true, dictionaries: ["en-US", "en-US"] },
     { enabled: true, dictionaries: ["en-GB", "../de_DE"] }, { enabled: true, dictionaries: ["de DE"] },
     { enabled: true, dictionaries: [".hidden"] }, { enabled: true, dictionaries: ["en-US", 7] },
-    { suggestionKey: 7 }, { suggestionKey: "" }, { suggestionKey: "ctrl + ." }, { suggestionKey: "ctrl+" }]) {
+    { suggestionKey: 7 }, { suggestionKey: "" }, { suggestionKey: "ctrl + ." }, { suggestionKey: "ctrl+" },
+    { suggestionPlace: "top" }, { suggestionPlace: "Top-Border" }, { suggestionPlace: 1 }, { suggestionPlace: null }]) {
     assert.throws(() => parseTyopSettings(invalid), /^Error: tyop/);
   }
 });
@@ -58,6 +62,7 @@ test("every reachable settings change saves settings that load again", () => {
     for (const id of BUILTIN_DICTIONARY_IDS) changes.push({ kind: "dictionary", id, enabled });
   }
   for (const key of SUGGESTION_KEYS) changes.push({ kind: "suggestion-key", key });
+  for (const place of SUGGESTION_PLACES) changes.push({ kind: "suggestion-place", place });
   const seen = new Set<string>();
   const queue: TyopSettings[] = [parseTyopSettings(undefined)];
   for (const settings of queue) {
@@ -67,5 +72,5 @@ test("every reachable settings change saves settings that load again", () => {
     assert.deepEqual(parseTyopSettings(JSON.parse(saved)), settings);
     for (const change of changes) queue.push(applySettingsChange(settings, change).settings);
   }
-  assert.equal(seen.size, 2 * (2 ** BUILTIN_DICTIONARY_IDS.length - 1) * SUGGESTION_KEYS.length);
+  assert.equal(seen.size, 2 * (2 ** BUILTIN_DICTIONARY_IDS.length - 1) * SUGGESTION_KEYS.length * SUGGESTION_PLACES.length);
 });

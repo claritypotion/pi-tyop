@@ -12,6 +12,7 @@ import { getKeybindings } from "@earendil-works/pi-tui";
 import tyopExtension from "../src/extension.ts";
 import { readSettingsFile } from "../src/settings-file.ts";
 import { showSettingsPanel } from "../src/settings-panel.ts";
+import type { TyopSettings } from "../src/settings.ts";
 
 type UI = ExtensionContext["ui"];
 type Factory = Parameters<UI["custom"]>[0];
@@ -145,7 +146,7 @@ test("committed settings and saved words are reported as successes with lock rel
   await settingsSettled.promise;
   assert.match(row("Global spell checking"), /\bon$/);
   assert.match(row("Dictionaries"), /US English/);
-  assert.deepEqual(await readSettingsFile(settingsPath), { enabled: true, dictionaries: ["en-US"], suggestionKey: "ctrl+." });
+  assert.deepEqual(await readSettingsFile(settingsPath), { enabled: true, dictionaries: ["en-US"], suggestionKey: "ctrl+.", suggestionPlace: "top-border" });
   panel.handleInput("\u001B");
   await open;
 
@@ -287,7 +288,7 @@ test("an open settings panel reflects worker exit and editor takeover and retrie
   assert.deepEqual(warnings(), beforeShutdown, "intentional shutdown is not a worker failure");
 });
 
-test("the dictionary list offers system dictionaries by name after the bundled packs; the key row cycles keys", async () => {
+test("the dictionary list offers system dictionaries by name after the bundled packs; the key and list rows cycle their values", async () => {
   initTheme("dark");
   const closed = deferred<void>();
   let panel: Awaited<ReturnType<Factory>> | undefined;
@@ -306,11 +307,12 @@ test("the dictionary list offers system dictionaries by name after the bundled p
     },
   } as unknown as UI;
   /* oxlint-enable typescript/no-unsafe-type-assertion, typescript/no-unsafe-class-instance-assignment */
-  let settings = { enabled: false, dictionaries: ["en-US", "xx_GONE"], suggestionKey: "ctrl+." };
+  let settings: TyopSettings = { enabled: false, dictionaries: ["en-US", "xx_GONE"], suggestionKey: "ctrl+.", suggestionPlace: "top-border" };
   const open = showSettingsPanel(ui, () => "off", settings, async () => {}, async (change) => {
     changes.push(change);
     if (change.kind === "dictionary") settings = { ...settings, dictionaries: [...settings.dictionaries, change.id] };
     if (change.kind === "suggestion-key") settings = { ...settings, suggestionKey: change.key };
+    if (change.kind === "suggestion-place") settings = { ...settings, suggestionPlace: change.place };
     return { settings, status: "saved" };
   }, [{ id: "xx_GONE", note: "Not installed. Turn off to remove it." }, { id: "nb_NO_extra1", note: "~/dicts" }, { id: "de_DE", note: "/usr/share/hunspell" }], "ctrl+.");
   await Promise.resolve();
@@ -349,6 +351,18 @@ test("the dictionary list offers system dictionaries by name after the bundled p
     // eslint-disable-next-line no-await-in-loop -- Each press is saved before the next.
     await setImmediate();
     assert.deepEqual(changes.at(-1), { kind: "suggestion-key", key });
+  }
+
+  const placeRow = () => rows().find((line) => line.includes("Suggestion list")) ?? "";
+  assert.match(placeRow(), /top-border$/);
+  shown.handleInput("\u001B[B");
+  assert.ok(rows().some((line) => line.endsWith("In the editor's top border. Adds no row.")));
+  for (const place of ["bottom-border", "row-above", "row-below", "top-border"]) {
+    shown.handleInput(" ");
+    // eslint-disable-next-line no-await-in-loop -- Each press is saved before the next.
+    await setImmediate();
+    assert.deepEqual(changes.at(-1), { kind: "suggestion-place", place });
+    assert.match(placeRow(), new RegExp(`${place}$`));
   }
   shown.handleInput("\u001B");
   await open;

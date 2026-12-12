@@ -31,6 +31,7 @@ ROOT_ROWS = (
     b"Global spell checking",
     b"Dictionaries",
     b"Suggestion key",
+    b"Suggestion list",
 )
 DICTIONARY_ROWS = (b"US English (en-US)", b"British English (en-GB)")
 ROW = re.compile(rb"(?m)^\r* *(?:" + "→ ".encode() + rb")?(\S[^\r\n]*?) {2,}(\S[^\r\n]*?) *\r*$")
@@ -201,7 +202,7 @@ def run(work, dialect=None, *, vim_first=False, restored_draft=False, saved_defa
         assert tuple(label for label, _ in rows) == ROOT_ROWS, panel
         assert b"Changes apply immediately" not in panel, panel
         if values:
-            assert tuple(value for _, value in rows) == (*values, b"ctrl+."), panel
+            assert tuple(value for _, value in rows) == (*values, b"ctrl+.", b"top-border"), panel
 
     def open_dictionaries(*values):
         send(DOWN * 2 + b"\r")
@@ -225,7 +226,7 @@ def run(work, dialect=None, *, vim_first=False, restored_draft=False, saved_defa
         # Pi can coalesce consecutive notifications. Always wait for the row
         # change and verify the full contents of Tyop's settings file.
         expect_row(label, value, output)
-        expected = {"enabled": enabled, "dictionaries": dictionaries, "suggestionKey": "ctrl+."}
+        expected = {"enabled": enabled, "dictionaries": dictionaries, "suggestionKey": "ctrl+.", "suggestionPlace": "top-border"}
         deadline = time.monotonic() + 10
         actual = None
         while time.monotonic() < deadline:
@@ -512,6 +513,36 @@ def run(work, dialect=None, *, vim_first=False, restored_draft=False, saved_defa
         expect(b"Please chekc")
         send(b"\x1b.")  # alt+.
         expect(b"check  cheek")
+
+        def list_at(place, start):
+            # The next place in /tyop's cycle applies at once, without a reload. Returns the row that shows the list.
+            # Each draft is new: retyping the last one would pick its fix up where it stopped.
+            send(b"\x15/tyop\r")
+            expect(b"Suggestion list")
+            send(DOWN * 4 + b" ")
+            deadline = time.monotonic() + 10
+            while json.loads(global_defaults.read_text())["suggestionPlace"] != place:
+                assert time.monotonic() < deadline, global_defaults.read_text()
+                time.sleep(0.02)
+            send(ESC)
+            send(start + b" chekc")
+            expect(start + b" chekc")
+            send(b"\x1b.")
+            output = expect(b"check  cheek")
+            if vim and place == "bottom-border":
+                output = expect(b"INSERT", output)
+            return next(line for line in rendered_lines(output).splitlines() if b"check  cheek" in line)
+
+        border = "─".encode()
+        row = list_at("bottom-border", b"Under")
+        assert border in row, row
+        if vim:
+            assert b"INSERT" in row, row  # pi-vim's mode label keeps its end of the border.
+        for place, start in (("row-above", b"Over"), ("row-below", b"Beneath")):
+            row = list_at(place, start)
+            assert border not in row, row  # A row of its own, not a border.
+            send(b"\x1b.")
+            expect(start + b" check")
         log = session.read_bytes()
         assert b"smoke:checkpoint" in log, "expected fixture entries written to the session"
         assert b"qztempword" not in log, log
