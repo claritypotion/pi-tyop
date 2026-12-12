@@ -111,7 +111,7 @@ test("a word with no replacement is reported, and a word that is its own only su
   assert.equal(app.text, "xqzvk teh");
 });
 
-test("a fix found for an earlier draft or cursor is not written", async () => {
+test("a fix found for an earlier draft or cursor, or ended since, is not written", async () => {
   const fixes = createSpellFixes();
   const lines = ["the adress now"];
   const cursor = { line: 0, col: 10 };
@@ -123,6 +123,16 @@ test("a fix found for an earlier draft or cursor is not written", async () => {
   assert.deepEqual(fixes.list(lines, cursor), { words: ["address"], selected: -1 }, "a refused fix leaves the list as it was");
   assert.deepEqual(fixes.write(found, lines, cursor, false), { lines: ["the address now"], cursor: { line: 0, col: 11 } });
   assert.deepEqual(lines, ["the adress now"], "the caller's lines are not changed");
+
+  // A fix ended while it was on its way is not written, and does not bring the ended fix back.
+  const ended = createSpellFixes();
+  assert.equal(await ended.find(lines, cursor, lookup), "listed");
+  const late = await ended.find(lines, cursor, lookup);
+  assert.ok(late && late !== "listed" && !("unknown" in late));
+  ended.forget();
+  assert.equal(ended.write(late, lines, cursor, false), undefined);
+  assert.equal(ended.listing, false);
+  assert.equal(await ended.find(lines, cursor, lookup), "listed", "the next request lists again");
 });
 
 test("drafts too long to underline are not offered fixes", async () => {

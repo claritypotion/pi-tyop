@@ -1,7 +1,10 @@
 import { DynamicBorder, getSettingsListTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, SettingsList, Text, visibleWidth, type SettingItem } from "@earendil-works/pi-tui";
 import { BUILTIN_DICTIONARY_IDS, dictionaryName } from "./dictionary.ts";
-import { dictionaryLabel, NO_KEY, SUGGESTION_KEYS, type TyopSettings, type TyopSettingsChange, type TyopSettingsUpdate } from "./settings.ts";
+import {
+  dictionaryLabel, isSuggestionPlace, NO_KEY, SUGGESTION_KEYS, SUGGESTION_PLACES,
+  type SuggestionPlace, type TyopSettings, type TyopSettingsChange, type TyopSettingsUpdate,
+} from "./settings.ts";
 
 /** A system dictionary to offer; `note` says where it is, or that it is missing. */
 export type DictionaryChoice = { id: string; note: string };
@@ -35,6 +38,17 @@ function keyNote(key: string, activeKey: string): string {
   const note = KEY_NOTES.get(key) ?? "Set in tyop.json.";
   const reload = key === activeKey ? "" : " Run /reload to apply.";
   return key === NO_KEY ? note + reload : `Lists suggestions for the misspelled word at the cursor. ${note}${reload}`;
+}
+
+const PLACE_NOTES: Record<SuggestionPlace, string> = {
+  "top-border": "In the editor's top border. Adds no row.",
+  "bottom-border": "In the editor's bottom border. Adds no row.",
+  "row-above": "On a row of its own above the editor, while there is a list.",
+  "row-below": "On a row of its own below the editor, while there is a list.",
+};
+
+function placeNote(place: SuggestionPlace): string {
+  return `Where the suggestion list shows. ${PLACE_NOTES[place]}`;
 }
 
 function onOff(enabled: boolean): string {
@@ -110,7 +124,11 @@ export function showSettingsPanel(
         }, search);
       };
     }
-    const items = [sessionItem, globalItem, dictionariesItem, keyItem];
+    const placeItem: SettingItem = global ? {
+      id: "suggestion-place", label: "Suggestion list", currentValue: global.suggestionPlace,
+      values: [...SUGGESTION_PLACES], description: placeNote(global.suggestionPlace),
+    } : { id: "suggestion-place", label: "Suggestion list", currentValue: "unavailable", description: UNAVAILABLE };
+    const items = [sessionItem, globalItem, dictionariesItem, keyItem, placeItem];
 
     function refreshValues() {
       sessionItem.currentValue = sessionState();
@@ -119,6 +137,8 @@ export function showSettingsPanel(
       dictionariesItem.currentValue = dictionaryLabel(global.dictionaries);
       keyItem.currentValue = global.suggestionKey;
       keyItem.description = keyNote(global.suggestionKey, activeKey);
+      placeItem.currentValue = global.suggestionPlace;
+      placeItem.description = placeNote(global.suggestionPlace);
       for (const [id, item] of packItems) item.currentValue = onOff(global.dictionaries.includes(id));
     }
 
@@ -178,6 +198,7 @@ export function showSettingsPanel(
       if (id === "session-enabled") commit(() => setSession(sessionState() === "off")).catch(reportError);
       else if (id === "global-enabled" && global) commitGlobal({ kind: "enabled", enabled });
       else if (id === "suggestion-key" && global) commitGlobal({ kind: "suggestion-key", key: value });
+      else if (id === "suggestion-place" && global && isSuggestionPlace(value)) commitGlobal({ kind: "suggestion-place", place: value });
     }, () => {
       if (disposed) return;
       dispose();

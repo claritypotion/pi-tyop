@@ -73,49 +73,77 @@ const BORDER = "─";
 const SELECTED = "\x1b[7m";
 const RESET_SELECTED = "\x1b[27m";
 const DEFAULT_COLOR = "\x1b[39m";
+const GAP = "  ";
 
-function escapesAt(row: string, from: number): string | undefined {
-  let raw = from;
-  while (raw < row.length && control.test(row.charAt(raw))) {
-    escapes.lastIndex = raw;
-    const escape = escapes.exec(row)?.[0];
-    if (!escape) return undefined;
-    raw += escape.length;
+type ListItem = { text: string; width: number };
+
+/**
+ * As many items as fit in `room` cells, with the one at `selected` highlighted: from the first one,
+ * or from later if that is what it takes to keep the selected one. Undefined if that one cannot fit.
+ */
+function fitList(items: readonly ListItem[], selected: number, room: number): { text: string; width: number } | undefined {
+  for (let first = 0; first < items.length; first++) {
+    let width = 0;
+    let last = first;
+    for (; last < items.length; last++) {
+      const next = width + (items[last]?.width ?? 0) + (last > first ? GAP.length : 0);
+      if (next > room) break;
+      width = next;
+    }
+    if (selected > first && selected >= last) continue;
+    if (last === first) return undefined;
+    const shown = items.slice(first, last).map(({ text }, index) =>
+      first + index === selected ? SELECTED + text + RESET_SELECTED : text);
+    return { text: shown.join(GAP), width };
   }
-  return row.slice(from, raw);
+  return undefined;
 }
 
 /**
- * Write a list into a plain border row, keeping its width and color. The item at `selected` is
- * highlighted. A border that already says something (a scroll count, a status, a mode) is left alone.
+ * Write a list into the longest free stretch of a border row, keeping the row's width and colors.
+ * Whatever else the border says (a scroll count, a status, a mode) stays. Returns the row unchanged
+ * if no stretch has room, or if it holds a control sequence that is not a color or Pi's cursor marker.
  */
-export function paintBorderList(row: string, items: readonly { text: string; width: number }[], selected: number): string {
-  const before = escapesAt(row, 0);
-  if (before === undefined) return row;
-  let end = before.length;
-  while (row.startsWith(BORDER, end)) end += BORDER.length;
-  const width = (end - before.length) / BORDER.length;
-  const after = escapesAt(row, end);
-  if (after === undefined || end + after.length !== row.length) return row;
-
-  const lead = BORDER.repeat(2);
-  const gap = 2;
-  // Two border cells and a space on the left; a space and at least one border cell on the right.
-  const room = width - lead.length - 3;
-  // Show the items from the first one, or from later if that is what it takes to keep the selected one.
-  for (let first = 0; first < items.length; first++) {
-    let used = 0;
-    let last = first;
-    for (; last < items.length; last++) {
-      const next = used + (items[last]?.width ?? 0) + (last > first ? gap : 0);
-      if (next > room) break;
-      used = next;
+export function paintBorderList(row: string, items: readonly ListItem[], selected: number): string {
+  let start = 0;
+  let cells = 0;
+  // The colors in force where the stretch starts, to put back after the list.
+  let colors = "";
+  let seen = "";
+  for (let raw = 0; raw < row.length;) {
+    if (control.test(row.charAt(raw))) {
+      escapes.lastIndex = raw;
+      const escape = escapes.exec(row)?.[0];
+      if (!escape) return row;
+      if (escape === "\x1b[0m" || escape === "\x1b[m") seen = ""; // Clears every color and attribute.
+      else if (escape.endsWith("m")) seen += escape;
+      raw += escape.length;
+      continue;
     }
-    if (last === first) return row;
-    if (selected >= last) continue;
-    const list = items.slice(first, last).map(({ text }, index) =>
-      first + index === selected ? SELECTED + text + RESET_SELECTED : text).join(" ".repeat(gap));
-    return `${before}${lead} ${DEFAULT_COLOR}${list}${before} ${BORDER.repeat(room - used + 1)}${after}`;
+    let end = raw;
+    while (row.startsWith(BORDER, end)) end += BORDER.length;
+    if (end === raw) {
+      raw++;
+      continue;
+    }
+    if ((end - raw) / BORDER.length > cells) {
+      start = raw;
+      cells = (end - raw) / BORDER.length;
+      colors = seen;
+    }
+    raw = end;
   }
-  return row;
+  const lead = BORDER.repeat(2);
+  // Two border cells and a space on the left; a space and at least one border cell on the right.
+  const room = cells - lead.length - 3;
+  const list = fitList(items, selected, room);
+  if (!list) return row;
+  const tail = row.slice(start + cells * BORDER.length);
+  return `${row.slice(0, start)}${lead} ${DEFAULT_COLOR}${list.text}${colors} ${BORDER.repeat(room - list.width + 1)}${tail}`;
+}
+
+/** The same list as a row of its own, `width` cells wide at most, indented by `padding`. Undefined if it cannot fit. */
+export function paintListRow(items: readonly ListItem[], selected: number, width: number, padding: number): string | undefined {
+  const list = fitList(items, selected, width - 2 * padding);
+  return list && " ".repeat(padding) + list.text;
 }
