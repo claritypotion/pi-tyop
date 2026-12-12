@@ -22,7 +22,8 @@ type Command =
   | { action: PersonalWordEdit; word: string; temporary: boolean }
   | { action: "invalid"; usage: string };
 
-function parseCommand(args: string): Command {
+/** Exported so tests can check command routing and usage without registering a Pi extension. */
+export function parseCommand(args: string): Command {
   const arg = args.trim();
   if (!arg) return { action: "settings" };
   if (arg === "on" || arg === "off") return { action: arg };
