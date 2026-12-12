@@ -47,6 +47,12 @@ Use `/tyop` or edit `tyop.json` in Pi's agent directory (normally `~/.pi/agent/`
 
 To enable checking for new sessions, turn on **Global spell checking** in `/tyop` or set `enabled` to `true`.
 
+### Interrupted saves
+
+On supported local filesystems, Tyop can recover a settings or word-list lock after Pi exits unexpectedly. It uses the system's `/usr/bin/flock` on Linux or `/usr/bin/perl` on macOS. Saves still work without these helpers.
+
+If a timeout persists, close all Pi processes using that agent directory before removing the named `.lock` directory and its contents. This can happen with older locks, interrupted lock setup or cleanup, or when Tyop cannot verify ownership.
+
 ### Keybinding
 
 `Ctrl+.` requires the Kitty keyboard protocol, supported by terminals such as Ghostty and kitty. If your terminal doesn't support it, try `Alt+.` in `/tyop`. You can also set `suggestionKey` to any Pi key or `"off"` to disable the binding.
