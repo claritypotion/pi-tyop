@@ -1,0 +1,4 @@
+# Pi 1.8 to 1.10 pin minimatch 11.0.9, which has GHSA-3924-r96c-gp9w. It is a development
+# dependency only; drop this once the pinned Pi ships 11.0.10 or later.
+overrides:
+  minimatch@11.0.9: 11.0.12
