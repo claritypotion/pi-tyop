@@ -525,8 +525,16 @@ def run(work, dialect=None, *, vim_first=False, restored_draft=False, saved_defa
                 assert time.monotonic() < deadline, global_defaults.read_text()
                 time.sleep(0.02)
             send(ESC)
-            send(start + b" chekc")
-            expect(start + b" chekc")
+            # The panel drops keys until its save settles, and closes only then: retype until the whole draft shows.
+            draft = start + b" chekc"
+            output = b""
+            deadline = time.monotonic() + 10
+            while draft not in output:
+                assert time.monotonic() < deadline, output[-3000:]
+                send(b"\x15" + draft)
+                retry = time.monotonic() + 1
+                while draft not in output and time.monotonic() < retry:
+                    output += receive(max(0, retry - time.monotonic()))
             send(b"\x1b.")
             output = expect(b"check  cheek")
             if vim and place == "bottom-border":
