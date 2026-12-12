@@ -131,7 +131,11 @@ export function misspellingAt(
   return undefined;
 }
 
-const space = (unit: string) => /\s/.test(unit);
+/** Whether the UTF-16 unit at `index` is whitespace (`\s`). ASCII, which is nearly every unit, needs no regex. */
+function spaceAt(text: string, index: number): boolean {
+  const unit = text.charCodeAt(index);
+  return unit < 0x80 ? unit === 0x20 || (unit >= 0x09 && unit <= 0x0d) : /\s/.test(text.charAt(index));
+}
 
 /** Only retain token runs whose scanner context can be proved unchanged. */
 export function retainRanges(before: string, after: string, ranges: readonly Range[]): readonly Range[] {
@@ -148,14 +152,15 @@ export function retainRanges(before: string, after: string, ranges: readonly Ran
   // not raw text beyond the cap. Ordinary scanner chunks can't cross these cuts.
   let prefix = 0;
   let boundary = 0;
-  while (prefix < old.length && old[prefix] === next[prefix]) {
-    if (space(old.charAt(prefix))) boundary = prefix;
+  while (prefix < old.length && old.charCodeAt(prefix) === next.charCodeAt(prefix)) {
+    if (spaceAt(old, prefix)) boundary = prefix;
     prefix++;
   }
   let suffix = 0;
   let tail = 0;
-  while (suffix < Math.min(old.length, next.length) - boundary && old.at(-1 - suffix) === next.at(-1 - suffix)) {
-    if (space(old.charAt(old.length - 1 - suffix))) tail = suffix;
+  const shared = Math.min(old.length, next.length) - boundary;
+  while (suffix < shared && old.charCodeAt(old.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)) {
+    if (spaceAt(old, old.length - 1 - suffix)) tail = suffix;
     suffix++;
   }
   const newTailStart = next.length - tail;
