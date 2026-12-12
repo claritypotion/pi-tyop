@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { CustomEditor, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createPiEditorHost } from "../src/pi-editor-host.ts";
-import type { Range } from "../src/scan.ts";
+import { scanMisspellings, type Range } from "../src/scan.ts";
 
 const color = "\x1b[31m";
 const underline = "\x1b[4:3m";
@@ -189,7 +189,7 @@ function piEditor() {
   const tui = { terminal: { rows: 30 }, requestRender() {} };
   const keys = { matches: () => false };
   /* oxlint-disable typescript/no-unsafe-type-assertion -- Narrow headless fixtures for Pi's nominal classes. */
-  const editor = new CustomEditor(tui as Args[0], theme, keys as unknown as Args[2], { paddingX: 0 });
+  let editor = new CustomEditor(tui as Args[0], theme, keys as unknown as Args[2], { paddingX: 0 });
   let factory: Factory | undefined = () => editor;
   const notices: string[] = [];
   const widgets = new Map<string, { placement: string | undefined; render(width: number): readonly string[] }>();
@@ -198,7 +198,10 @@ function piEditor() {
     getEditorComponent: () => factory,
     setEditorComponent(next: Factory | undefined) {
       factory = next;
-      next?.(tui as Parameters<Factory>[0], theme, keys as unknown as Parameters<Factory>[2]);
+      if (!next) return;
+      const created = next(tui as Parameters<Factory>[0], theme, keys as unknown as Parameters<Factory>[2]);
+      assert.ok(created instanceof CustomEditor);
+      editor = created;
     },
     notify(message: string) { notices.push(message); },
     setWidget(key: string, content: Widget, options?: { placement?: string }) {
@@ -209,8 +212,52 @@ function piEditor() {
     },
   } as unknown as UI;
   /* oxlint-enable typescript/no-unsafe-type-assertion */
-  return { editor, ui, notices, widgets };
+  return { get editor() { return editor; }, ui, notices, widgets };
 }
+
+test("a later factory that wraps mentions as units keeps underlines outside code fences", async () => {
+  const app = piEditor();
+  app.ui.setEditorComponent(undefined); // Tyop creates the stock editor first.
+  const session = {
+    active: true, checkerVersion: 0, suggester: undefined,
+    checker: async (sample: string) => scanMisspellings(sample, word => word !== "chekc"),
+  };
+  const host = createPiEditorHost(session);
+  assert.equal(host.attach(app.ui), "ready");
+  const tyop = app.ui.getEditorComponent();
+  assert.ok(tyop);
+  const mention = "@abcdef";
+  const count = 5;
+  const mentions = mention.repeat(count);
+  app.ui.setEditorComponent((...args) => {
+    const base = tyop(...args);
+    // Pi 1.8 uses the editor's segment method for both rendering and its visual map.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Model a wrapper customizing Pi's private segmentation.
+    const layout = base as unknown as { segment(text: string, mode: string): Iterable<Intl.SegmentData> };
+    const original = layout.segment.bind(layout);
+    layout.segment = (text, mode) => {
+      if (mode !== "grapheme" || !text.endsWith(mentions)) return original(text, mode);
+      const prefix = text.slice(0, -mentions.length);
+      return [...original(prefix, mode), ...Array.from({ length: count }, (_, i) =>
+        ({ segment: mention, index: prefix.length + i * mention.length, input: text }))];
+    };
+    return base;
+  });
+  const { editor } = app;
+  // At ten content columns the live editor needs six rows here, while stock Pi needs four.
+  const text = ["correct ".repeat(280), "```", "xxxx" + mentions, "chekc ", "```", "chekc "].join("\n");
+  const marks = () => editor.render(11).filter(row => row.includes("chekc")).map(row => row.includes(underline));
+  editor.setText(text);
+  editor.render(11);
+  await setImmediate();
+  assert.deepEqual(marks(), [false, true]);
+  editor.setText(text.replace("xxxx", "xxxxx"));
+  session.checkerVersion++; // Start the next scan immediately, keeping the cached layout.
+  editor.render(11);
+  await setImmediate();
+  assert.deepEqual(marks(), [false, true]);
+  host.close();
+});
 
 test("a fix is written in a real Pi editor: in place, cycling on repeat, and undone by Pi's undo", async () => {
   const { editor, ui, notices } = piEditor();
