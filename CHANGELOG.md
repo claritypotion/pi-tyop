@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - Fix a misspelling without retyping it: with the cursor on the word, `Ctrl+.` lists its suggestions in the editor's top border. Press again to write the first one, and again for the next; after the last, the original word comes back. The list shares the border with a working status, scroll count or pi-vim's mode; when there is no room, the suggestions appear as a notice. Change the key in `/tyop`, or set `suggestionKey` in `tyop.json`; a new key applies after `/reload`.
 - Choose where the suggestion list shows: `/tyop` has a Suggestion list setting (`suggestionPlace` in `tyop.json`) with `top-border`, `bottom-border`, `row-above` and `row-below`. It applies at once.
@@ -8,6 +8,9 @@
 - Check other languages: `/tyop` lists the Hunspell dictionaries installed on your machine, in the folders the `hunspell` command searches. See [Other languages](docs/dictionaries.md#other-languages).
 - Accept words with non-ASCII letters in `/tyop add`.
 - Use less memory: dictionary files are released once loaded. That is about 1 MB for the two bundled dictionaries, and more for large system dictionaries.
+- Check edits faster: an unchanged range is reused without testing each character with a regular expression. An edit in an 8K draft went from up to 268 µs to at most 58 µs.
+- If another extension replaced the editor while Tyop was still starting, a later `/tyop on` now attaches to the new editor instead of only reporting that dictionaries are still loading. An editor holding a restored draft is still never replaced.
+- Personal word file errors are clearer: a wrong kind of file reads "not a regular file", and an oversized one reads "file exceeds 65536 bytes".
 - Mark the Pi packages Tyop uses as optional peer dependencies, so installing with pnpm or npm no longer pulls in all of Pi. Also declare `@earendil-works/pi-tui`, which Tyop imports.
 
 ## 0.2.4
