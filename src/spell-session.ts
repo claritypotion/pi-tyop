@@ -76,6 +76,7 @@ export class SpellSession {
   }
 
   get checkerVersion(): number {
+    // Both counters only increase, so their sum advances whenever either changes.
     return this.#activationVersion + this.#personal.revision;
   }
 
