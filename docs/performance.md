@@ -10,9 +10,9 @@ While a scan runs, the editor retains old marks only where it can prove that tex
 
 ### Reusing wrapped lines
 
-Pi wraps each logical line independently. When Tyop creates the stock editor and just one checked line changes, it can ask a fresh Pi editor to map that line at the live layout width. Tyop replaces the old rows for that line and keeps the rest. This leaves the live draft, cursor and undo history alone.
+Pi wraps each logical line independently. When Tyop creates the stock editor and its factory is still the one Pi publishes, it can ask a fresh Pi editor to map a single changed line at the live layout width. Tyop replaces the old rows for that line and keeps the rest. This leaves the live draft, cursor and undo history alone.
 
-The shortcut requires at least 2,048 UTF-16 units of the sample outside the edited line and another line that wraps. This avoids paying for a second editor on short drafts or when Pi can fit every other line without wrapping. Tyop uses the live editor's full map if the width or checked line count changes, more than one checked line changes, a paste marker may be present, or Pi normalizes the edited text. Editors supplied by other factories keep their own layout path.
+The shortcut requires at least 2,048 UTF-16 units of the sample outside the edited line and another line that wraps. This avoids paying for a second editor on short drafts or when Pi can fit every other line without wrapping. Tyop uses the live editor's full map if the width or checked line count changes, more than one checked line changes, a paste marker may be present, or Pi normalizes the edited text. It also uses the live map when another extension supplies the editor or wraps Tyop's factory, since either can change how text wraps.
 
 ## Editor extension compatibility
 

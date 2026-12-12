@@ -193,8 +193,8 @@ export function createPiEditorHost(session: Pick<SpellSession, "active" | "check
             requestRender: redraw,
             stillCurrent,
             scheduler,
-            // A delegated editor may use different wrapping or segmentation.
-            ...(!current && { wrapLine: createPiLineWrapper(tui, theme) }),
+            // Pi's outer factory can change segmentation even when it keeps our stock editor.
+            ...(!current && owner.published === wrapper && { wrapLine: createPiLineWrapper(tui, theme) }),
             border(at, border, lines) {
               if (at !== edge) return border;
               lastBorder = border;
