@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Recover an interrupted save: if Pi exits while Tyop is writing settings or a word list, the leftover `.lock` directory no longer blocks later saves. On supported local filesystems, Tyop holds the lock with the system's `/usr/bin/flock` on Linux or `/usr/bin/perl` on macOS, and only the marker that took the lock can release it. Saves still work without these helpers. Older locks, and ones Tyop cannot verify, are left for manual recovery: close all Pi processes using that agent directory, then remove the named `.lock` directory and its contents.
+- Type faster in long Pi drafts: after an edit, Tyop can now map just the changed line instead of the whole draft. In three local runs on macOS arm64 with Node 26 and Pi 1.8.0, 27 paced keystrokes near the start of an 8,164-unit draft cut median total paint time from 49.5 to 8.2 ms. The shortcut requires at least 2,048 UTF-16 units outside the edited line and another line that wraps; otherwise Tyop uses the full map as before, and it also falls back when another extension supplies the editor or wraps Tyop's factory.
+
 ## 0.3.0
 
 - Fix a misspelling without retyping it: with the cursor on the word, `Ctrl+.` lists its suggestions in the editor's top border. Press again to write the first one, and again for the next; after the last, the original word comes back. The list shares the border with a working status, scroll count or pi-vim's mode; when there is no room, the suggestions appear as a notice. Change the key in `/tyop`, or set `suggestionKey` in `tyop.json`; a new key applies after `/reload`.
